@@ -37,7 +37,8 @@ public:
 
     void request_match_list();
     void request_leaderboards();
-    void create_match(net::GameMode mode, std::string_view map_id, std::uint32_t seed, std::string_view soldier_id);
+    void create_match(net::GameMode mode, std::string_view map_id, std::uint32_t seed, std::string_view soldier_id,
+                      net::Difficulty difficulty = net::Difficulty::Normal);
     void join_match(std::uint32_t match_id, std::string_view soldier_id);
     void leave_match();
     void update_lobby(std::string_view soldier_id, bool ready, bool request_start);

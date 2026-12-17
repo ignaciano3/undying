@@ -367,10 +367,11 @@ void draw_match_browser_ui(ClientApp& app) {
     }
 
     ImGui::Spacing();
-    if (ImGui::BeginTable("MatchesTable", 5, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
+    if (ImGui::BeginTable("MatchesTable", 6, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg)) {
         ImGui::TableSetupColumn("Match ID");
         ImGui::TableSetupColumn("Mode");
         ImGui::TableSetupColumn("Map");
+        ImGui::TableSetupColumn("Difficulty");
         ImGui::TableSetupColumn("Players");
         ImGui::TableSetupColumn("Action");
         ImGui::TableHeadersRow();
@@ -384,8 +385,10 @@ void draw_match_browser_ui(ClientApp& app) {
             ImGui::TableSetColumnIndex(2);
             ImGui::TextUnformatted(m.map_id.c_str());
             ImGui::TableSetColumnIndex(3);
-            ImGui::Text("%u / %u%s", m.player_count, m.max_players, m.in_progress ? " (In Game)" : "");
+            ImGui::TextUnformatted(std::string(undying::net::difficulty_name(m.difficulty)).c_str());
             ImGui::TableSetColumnIndex(4);
+            ImGui::Text("%u / %u%s", m.player_count, m.max_players, m.in_progress ? " (In Game)" : "");
+            ImGui::TableSetColumnIndex(5);
             ImGui::PushID(static_cast<int>(m.match_id));
             if (m.in_progress) {
                 ImGui::TextDisabled("Started");
@@ -522,8 +525,6 @@ void draw_create_match_ui(ClientApp& app) {
     if (ImGui::Combo("Difficulty", &app.create_difficulty_idx, difficulty_names, 4)) {
         apply_menu_backdrop(app, app.create_map_idx, app.create_difficulty_idx);
     }
-    ImGui::SameLine();
-    ImGui::TextDisabled("(not implemented yet)");
 
     ImGui::InputInt("Seed (0 = random)", &app.create_seed);
     ImGui::Dummy(ImVec2(0.0f, 12.0f));
@@ -534,8 +535,10 @@ void draw_create_match_ui(ClientApp& app) {
         app.net.clear_error();
         const std::string map_id =
             app.registry.maps().empty() ? "" : app.registry.maps()[static_cast<std::size_t>(app.create_map_idx)].id;
-        app.net.create_match(static_cast<undying::net::GameMode>(app.create_mode_idx), map_id,
-                             static_cast<std::uint32_t>(std::max(0, app.create_seed)), default_soldier_id);
+        app.net.create_match(
+            static_cast<undying::net::GameMode>(app.create_mode_idx), map_id,
+            static_cast<std::uint32_t>(std::max(0, app.create_seed)), default_soldier_id,
+            static_cast<undying::net::Difficulty>(std::clamp(app.create_difficulty_idx, 0, 3)));
     }
     ImGui::SameLine();
     if (ImGui::Button("Back", ImVec2(120.0f, 36.0f))) {
@@ -564,8 +567,9 @@ void draw_lobby_room_ui(ClientApp& app) {
 
     ImGui::TextColored(ImVec4(0.45f, 0.92f, 0.55f, 1.0f), "Match ID: #%u   (Share this ID with teammates!)",
                        lobby.match_id);
-    ImGui::Text("Mode: %s  |  Map: %s  |  Seed: %u", std::string(undying::net::game_mode_name(lobby.mode)).c_str(),
-                lobby.map_id.c_str(), lobby.seed);
+    ImGui::Text("Mode: %s  |  Map: %s  |  Difficulty: %s  |  Seed: %u",
+                std::string(undying::net::game_mode_name(lobby.mode)).c_str(), lobby.map_id.c_str(),
+                std::string(undying::net::difficulty_name(lobby.difficulty)).c_str(), lobby.seed);
 
     if (!app.net.last_error().empty()) {
         ImGui::TextColored(ImVec4(1.0f, 0.38f, 0.38f, 1.0f), "%s", app.net.last_error().c_str());

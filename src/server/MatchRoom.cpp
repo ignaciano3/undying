@@ -2365,6 +2365,7 @@ net::LobbyStateMsg MatchRoom::build_lobby_state() const {
     msg.host_player_id = host_player_id_;
     msg.started = started_;
     msg.players = lobby_players_;
+    msg.difficulty = difficulty_;
     return msg;
 }
 
@@ -2376,6 +2377,7 @@ net::MatchSummary MatchRoom::build_summary() const {
     s.player_count = static_cast<std::uint8_t>(lobby_players_.size());
     s.max_players = static_cast<std::uint8_t>(kMaxPlayersPerMatch);
     s.in_progress = started_;
+    s.difficulty = difficulty_;
     return s;
 }
 

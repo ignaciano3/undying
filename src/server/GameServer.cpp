@@ -277,7 +277,7 @@ void GameServer::handle_packet(ENetPeer* peer, const std::uint8_t* data, std::si
             }
 
             const std::uint32_t mid = next_match_id_++;
-            auto room = std::make_unique<MatchRoom>(mid, req->mode, *map, seed, registry_);
+            auto room = std::make_unique<MatchRoom>(mid, req->mode, *map, seed, registry_, req->difficulty);
             std::string err;
             if (!room->add_player(sess->player_id, sess->name, req->soldier_id, err)) {
                 send_error(peer, err);

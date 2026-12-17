@@ -287,3 +287,16 @@ TEST_CASE("Authoritative MatchRoom enforces lobby rules and simulates player mov
     }
     REQUIRE(moved_x > start_x + 150.0f);
 }
+
+TEST_CASE("Lobby and summary expose the match difficulty", "[net][protocol][difficulty]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+    const MapDef* map = registry.find_map("war_night_arena");
+    REQUIRE(map != nullptr);
+
+    server::MatchRoom room(3001, GameMode::Survival, *map, 5, registry, Difficulty::Hard);
+    std::string err;
+    REQUIRE(room.add_player(1, "Host", "idf", err));
+    REQUIRE(room.build_lobby_state().difficulty == Difficulty::Hard);
+    REQUIRE(room.build_summary().difficulty == Difficulty::Hard);
+}

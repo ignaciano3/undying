@@ -83,9 +83,11 @@ void NetworkClient::request_leaderboards() {
 }
 
 void NetworkClient::create_match(net::GameMode mode, std::string_view map_id, std::uint32_t seed,
-                                 std::string_view soldier_id) {
+                                 std::string_view soldier_id, net::Difficulty difficulty) {
     if (!is_connected()) return;
-    send_packet(net::encode_create_match_req({mode, std::string(map_id), seed, std::string(soldier_id)}), true);
+    send_packet(net::encode_create_match_req(
+                    {mode, std::string(map_id), seed, std::string(soldier_id), difficulty}),
+                true);
 }
 
 void NetworkClient::join_match(std::uint32_t match_id, std::string_view soldier_id) {
