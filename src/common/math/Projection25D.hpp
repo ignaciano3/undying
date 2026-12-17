@@ -8,10 +8,10 @@
 namespace undying {
 
 struct DepthBand {
-    float road_y_min = 905.0f;
-    float road_y_max = 1055.0f;
-    float min_scale = 0.84f;
-    float max_scale = 1.14f;
+    float road_y_min = 760.0f;
+    float road_y_max = 1060.0f;
+    float min_scale = 0.74f;
+    float max_scale = 1.08f;
 
     /// Normalized depth t in [0, 1] across the walkable road band (0 = far curb, 1 = foreground).
     constexpr float normalized_depth(float y) const noexcept {

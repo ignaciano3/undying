@@ -1,6 +1,6 @@
 # 2.5D projection & depth tuning
 depth_speed_ratio: 0.65
-min_depth_scale: 0.88
+min_depth_scale: 0.74
 max_depth_scale: 1.08
 
 # Downed / revive rules

@@ -3,19 +3,19 @@ role: chokepoint
 theme_dir: media/backgrounds/War3
 mood: Bright
 width: 1760.0
-road_y_min: 905.0
-road_y_max: 1055.0
+road_y_min: 760.0
+road_y_max: 1060.0
 loot_anchor_count: 2
 obstacles:
   - kind: bricks1
     x: 560.0
-    y: 945.0
+    y: 830.0
     half_w: 68.0
-    half_d: 22.0
+    half_d: 16.0
     blocks_bullets: false
   - kind: bricks2
     x: 1180.0
-    y: 1010.0
+    y: 985.0
     half_w: 72.0
-    half_d: 24.0
+    half_d: 17.0
     blocks_bullets: false

@@ -103,6 +103,7 @@ void Renderer25D::set_map(const MapDef& map, const GameplayConfig& gameplay) {
         ResolvedLayer rl;
         rl.scroll_factor = layer.scroll_factor;
         rl.foreground = layer.is_foreground;
+        rl.is_road = !layer.is_foreground && layer.scroll_factor >= 0.99f;
         if (!layer.texture_bright.empty()) {
             rl.bright = cache_.load(layer.texture_bright, SDL_SCALEMODE_NEAREST);
         }
@@ -263,16 +264,36 @@ void Renderer25D::draw_tiled_layer(const TextureEntry* tex, float scroll_factor,
 }
 
 void Renderer25D::draw_background_parallax(const ViewportTransform& vp) const {
+    constexpr float kArtRoadCurbY = 915.0f;
+    const float horizon_shift = std::min(0.0f, depth_band_.road_y_min - kArtRoadCurbY);
+    float road_height_scale = 1.0f;
+    float road_y_offset = 0.0f;
+    if (depth_band_.road_y_min < kArtRoadCurbY) {
+        const float art_road_h = std::max(1.0f, kVirtualHeight - kArtRoadCurbY);
+        const float target_road_h = std::max(art_road_h, kVirtualHeight - depth_band_.road_y_min);
+        road_height_scale = target_road_h / art_road_h;
+        road_y_offset = kVirtualHeight * (1.0f - road_height_scale);
+    }
+
     const SDL_Color white{255, 255, 255, 255};
     for (const auto& layer : layers_) {
         if (layer.foreground) {
             continue;
         }
+        float y_offset = 0.0f;
+        float height_scale = 1.0f;
+        if (layer.is_road) {
+            y_offset = road_y_offset;
+            height_scale = road_height_scale;
+        } else if (layer.scroll_factor > 0.05f) {
+            y_offset = horizon_shift;
+        }
+
         if (layer.bright) {
-            draw_tiled_layer(layer.bright, layer.scroll_factor, 1.0f, white, 0.0f, 1.0f, vp);
+            draw_tiled_layer(layer.bright, layer.scroll_factor, 1.0f, white, y_offset, height_scale, vp);
         }
         if (layer.pale && mood_pale_blend_ > 0.001f) {
-            draw_tiled_layer(layer.pale, layer.scroll_factor, mood_pale_blend_, white, 0.0f, 1.0f, vp);
+            draw_tiled_layer(layer.pale, layer.scroll_factor, mood_pale_blend_, white, y_offset, height_scale, vp);
         }
     }
 }
@@ -349,17 +370,17 @@ void Renderer25D::draw_foreground_occluders(const ViewportTransform& vp) const {
 
     // Automatic darkened foreground silhouette strip scrolling faster than camera (1.22x)
     if (foreground_silhouette_tex_) {
-        draw_tiled_layer(foreground_silhouette_tex_, 1.22f, 0.52f, SDL_Color{14, 12, 16, 255},
-                         155.0f, 1.0f, vp);
+        draw_tiled_layer(foreground_silhouette_tex_, 1.22f, 0.36f, SDL_Color{14, 12, 16, 255},
+                         245.0f, 1.0f, vp);
     }
 
     // Subtle bottom foreground vignette edge
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
     for (int band = 0; band < 4; ++band) {
-        const std::uint8_t a = static_cast<std::uint8_t>((band + 1) * 18);
+        const std::uint8_t a = static_cast<std::uint8_t>((band + 1) * 12);
         SDL_SetRenderDrawColor(renderer_, 8, 8, 12, a);
-        const SDL_FRect r = virtual_to_window(0.0f, kVirtualHeight - 40.0f + band * 10.0f,
-                                              kVirtualWidth, 10.0f, vp);
+        const SDL_FRect r = virtual_to_window(0.0f, kVirtualHeight - 24.0f + band * 6.0f,
+                                              kVirtualWidth, 6.0f, vp);
         SDL_RenderFillRect(renderer_, &r);
     }
 }
@@ -405,7 +426,7 @@ void Renderer25D::draw_health_bars(const ViewportTransform& vp) const {
         const float w = 64.0f * ds;
         const float h = 7.0f;
         const float vx = (cmd.world_pos.x - frame_camera_.x) - w * 0.5f;
-        const float vy = cmd.world_pos.y - cmd.world_pos.z - cmd.height - 22.0f;
+        const float vy = cmd.world_pos.y - cmd.world_pos.z - cmd.height * ds - 22.0f;
 
         const SDL_FRect bg = virtual_to_window(vx, vy, w, h, vp);
         SDL_SetRenderDrawColor(renderer_, 14, 16, 20, 205);

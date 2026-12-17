@@ -181,6 +181,7 @@ private:
         const TextureEntry* pale = nullptr;
         float scroll_factor = 1.0f;
         bool foreground = false;
+        bool is_road = false;
     };
 
     struct ViewportTransform {

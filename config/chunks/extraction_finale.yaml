@@ -3,13 +3,13 @@ role: extraction_finale
 theme_dir: media/backgrounds/War4
 mood: Pale
 width: 1920.0
-road_y_min: 905.0
-road_y_max: 1055.0
+road_y_min: 760.0
+road_y_max: 1060.0
 loot_anchor_count: 4
 obstacles:
   - kind: wheels
     x: 960.0
-    y: 970.0
+    y: 905.0
     half_w: 58.0
-    half_d: 22.0
+    half_d: 16.0
     blocks_bullets: true

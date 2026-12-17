@@ -297,7 +297,7 @@ TEST_CASE("Zombies and AI soldiers steer around curb-adjacent obstacles without 
     const MapDef* map = registry.find_map("war_street_arena");
     REQUIRE(map != nullptr);
 
-    // war_street_arena has crater2 at x=1840, y=945, half_w=96, half_d=28 (road_y_min=905 -> only 12px gap above!)
+    // war_street_arena has crater2 at x=1840, y=790, half_w=96, half_d=18 (road_y_min=760 -> only 12px gap above!)
     SECTION("Multiple alerted zombies route around a curb-adjacent crater instead of wedging in the dead-end gap") {
         MatchRoom room(4005, GameMode::ClearTheZone, *map, 505, registry);
         std::string err;
@@ -305,11 +305,11 @@ TEST_CASE("Zombies and AI soldiers steer around curb-adjacent obstacles without 
         REQUIRE(room.start_match(err));
         room.clear_enemies_for_test();
 
-        room.set_player_position_for_test(1, {1600.0f, 945.0f, 0.0f}, true);
+        room.set_player_position_for_test(1, {1600.0f, 790.0f, 0.0f}, true);
         std::vector<std::uint32_t> zids;
         for (int i = 0; i < 4; ++i) {
             zids.push_back(
-                room.spawn_enemy_at("zombie", {2040.0f + static_cast<float>(i) * 26.0f, 945.0f, 0.0f}, false, true));
+                room.spawn_enemy_at("zombie", {2040.0f + static_cast<float>(i) * 26.0f, 790.0f, 0.0f}, false, true));
         }
 
         // Tick 4.0 seconds (240 frames) -> every zombie should route around the bottom of crater2 and clear x < 1744
@@ -336,9 +336,9 @@ TEST_CASE("Zombies and AI soldiers steer around curb-adjacent obstacles without 
         room.spawn_enemy_at("zombie", {5000.0f, 950.0f, 0.0f}, false, false);
 
         const auto bot_id = room.build_lobby_state().players[1].player_id;
-        // Leader is to the right of crater2 (x=1840, y=945); bot starts directly to the left on the same Y
-        room.set_player_position_for_test(1, {2140.0f, 945.0f, 0.0f}, true);
-        room.set_player_position_for_test(bot_id, {1620.0f, 945.0f, 0.0f}, true);
+        // Leader is to the right of crater2 (x=1840, y=790); bot starts directly to the left on the same Y
+        room.set_player_position_for_test(1, {2140.0f, 790.0f, 0.0f}, true);
+        room.set_player_position_for_test(bot_id, {1620.0f, 790.0f, 0.0f}, true);
 
         for (int i = 0; i < 180; ++i) {
             room.tick(1.0f / 60.0f);
@@ -381,4 +381,264 @@ TEST_CASE("Loot scales with difficulty and map while keeping an ammo crate", "[s
 
     REQUIRE(pickup_kinds("war_sunset_arena", Difficulty::Nightmare, 1) ==
             pickup_kinds("war_sunset_arena", Difficulty::Nightmare, 1));
+}
+
+TEST_CASE("Enemies spread across depth lanes and Specials flank or leap diagonally from off-lane",
+          "[server][ai][flanking]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+    const MapDef* map = registry.find_map("war_street_arena");
+    REQUIRE(map != nullptr);
+
+    SECTION("Common zombies fan out instead of marching in a single straight line") {
+        MatchRoom room(7001, GameMode::ClearTheZone, *map, 701, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Runner", "idf", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+
+        room.set_player_position_for_test(1, {1000.0f, 980.0f, 0.0f}, true);
+        std::vector<std::uint32_t> zids;
+        for (int i = 0; i < 6; ++i) {
+            zids.push_back(
+                room.spawn_enemy_at("zombie", {1520.0f + static_cast<float>(i) * 20.0f, 980.0f, 0.0f}, false, true));
+        }
+
+        for (int i = 0; i < 90; ++i) {
+            room.tick(1.0f / 60.0f);
+        }
+
+        const auto snap = room.build_snapshot_for(1);
+        float min_y = 1e9f;
+        float max_y = -1e9f;
+        for (std::uint32_t zid : zids) {
+            const auto* z = find_entity(snap, zid);
+            REQUIRE(z != nullptr);
+            min_y = std::min(min_y, z->pos.y);
+            max_y = std::max(max_y, z->pos.y);
+        }
+        REQUIRE((max_y - min_y) >= 45.0f);
+    }
+
+    SECTION("Jumper leaps diagonally from an off-lane side position") {
+        MatchRoom room(7002, GameMode::ClearTheZone, *map, 702, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Target", "idf", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+
+        room.set_player_position_for_test(1, {1000.0f, 1020.0f, 0.0f}, true);
+        const std::uint32_t jid = room.spawn_enemy_at("jumper", {1200.0f, 912.0f, 0.0f}, false, true);
+        const float hp_before = find_player(room.build_snapshot_for(1), 1)->health;
+
+        bool saw_airborne = false;
+        for (int i = 0; i < 240; ++i) {
+            room.tick(1.0f / 60.0f);
+            const auto snap = room.build_snapshot_for(1);
+            const auto* j = find_entity(snap, jid);
+            if (j && j->pos.z > 10.0f) {
+                saw_airborne = true;
+            }
+        }
+        REQUIRE(saw_airborne);
+        REQUIRE(find_player(room.build_snapshot_for(1), 1)->health < hp_before);
+    }
+
+    SECTION("Venom moves off the player's horizontal line and spits from the side") {
+        MatchRoom room(7003, GameMode::ClearTheZone, *map, 703, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Target", "idf", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+
+        room.set_player_position_for_test(1, {1000.0f, 980.0f, 0.0f}, true);
+        const std::uint32_t vid = room.spawn_enemy_at("venom", {1320.0f, 980.0f, 0.0f}, false, true);
+
+        bool saw_spit_or_puddle = false;
+        for (int i = 0; i < 150; ++i) {
+            room.tick(1.0f / 60.0f);
+            const auto snap = room.build_snapshot_for(1);
+            for (const auto& pr : snap.projectiles) {
+                if (pr.kind == NetProjectileKind::VenomBall) saw_spit_or_puddle = true;
+            }
+            for (const auto& hz : snap.hazards) {
+                if (hz.kind == NetHazardKind::AcidPuddle) saw_spit_or_puddle = true;
+            }
+        }
+        const auto* v = find_entity(room.build_snapshot_for(1), vid);
+        REQUIRE(v != nullptr);
+        REQUIRE(std::abs(v->pos.y - 980.0f) >= 25.0f);
+        REQUIRE(saw_spit_or_puddle);
+    }
+}
+
+TEST_CASE("AI soldiers revive downed teammates and rescue pinned allies", "[server][bots][aid]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+    const MapDef* map = registry.find_map("war_street_arena");
+    REQUIRE(map != nullptr);
+
+    SECTION("Closest AI bot sprints to and revives a downed human teammate") {
+        MatchRoom room(7004, GameMode::ClearTheZone, *map, 704, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Lead", "idf", err));
+        REQUIRE(room.add_bot(1, "idf", err));
+        REQUIRE(room.add_bot(1, "scout", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+        room.spawn_enemy_at("zombie", {5000.0f, 950.0f, 0.0f}, false, false);
+
+        const auto lobby = room.build_lobby_state();
+        const std::uint32_t bot1_id = lobby.players[1].player_id;
+        const std::uint32_t bot2_id = lobby.players[2].player_id;
+
+        room.set_player_position_for_test(1, {1200.0f, 950.0f, 0.0f}, true);
+        room.set_player_position_for_test(bot1_id, {950.0f, 920.0f, 0.0f}, true);
+        room.set_player_position_for_test(bot2_id, {960.0f, 980.0f, 0.0f}, true);
+
+        room.damage_player_for_test(1, 120.0f);
+        REQUIRE(find_player(room.build_snapshot_for(1), 1)->downed);
+
+        for (int i = 0; i < 360; ++i) {
+            room.tick(1.0f / 60.0f);
+        }
+
+        const auto* p1 = find_player(room.build_snapshot_for(1), 1);
+        REQUIRE(p1 != nullptr);
+        REQUIRE(p1->alive);
+        REQUIRE_FALSE(p1->downed);
+        REQUIRE(p1->health == Catch::Approx(50.0f));
+    }
+
+    SECTION("AI bot rescues a human teammate pinned by a Jumper") {
+        MatchRoom room(7005, GameMode::ClearTheZone, *map, 705, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Lead", "idf", err));
+        REQUIRE(room.add_bot(1, "idf", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+        room.spawn_enemy_at("zombie", {5000.0f, 950.0f, 0.0f}, false, false);
+
+        const std::uint32_t bot_id = room.build_lobby_state().players[1].player_id;
+        room.set_player_position_for_test(1, {2000.0f, 950.0f, 0.0f}, true);
+        room.set_player_position_for_test(bot_id, {500.0f, 950.0f, 0.0f}, true);
+        const std::uint32_t jid = room.spawn_enemy_at("jumper", {2140.0f, 950.0f, 0.0f}, false, true);
+
+        bool saw_pin = false;
+        for (int i = 0; i < 420; ++i) {
+            room.tick(1.0f / 60.0f);
+            const auto snap = room.build_snapshot_for(1);
+            if (const auto* p1 = find_player(snap, 1); p1 && p1->pinned) {
+                saw_pin = true;
+            }
+        }
+        REQUIRE(saw_pin);
+
+        const auto snap_end = room.build_snapshot_for(1);
+        const auto* p1 = find_player(snap_end, 1);
+        const auto* j = find_entity(snap_end, jid);
+        REQUIRE(p1 != nullptr);
+        REQUIRE(p1->alive);
+        REQUIRE_FALSE(p1->pinned);
+        REQUIRE((j == nullptr || !j->alive));
+    }
+}
+
+TEST_CASE("AI soldiers use grenades and airstrikes on clusters while respecting friendly fire",
+          "[server][bots][abilities]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+    const MapDef* map = registry.find_map("war_street_arena");
+    REQUIRE(map != nullptr);
+
+    SECTION("IDF bot throws Frag Grenade at an enemy cluster when teammates are clear") {
+        MatchRoom room(7006, GameMode::ClearTheZone, *map, 706, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Lead", "idf", err));
+        REQUIRE(room.add_bot(1, "idf", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+        room.spawn_enemy_at("zombie", {5000.0f, 950.0f, 0.0f}, false, false);
+
+        const std::uint32_t bot_id = room.build_lobby_state().players[1].player_id;
+        for (int i = 0; i < 220; ++i) {
+            room.tick(1.0f / 60.0f); // Elapse initial bot_ability_cooldown
+        }
+
+        room.set_player_position_for_test(1, {820.0f, 950.0f, 0.0f}, true);
+        room.set_player_position_for_test(bot_id, {1000.0f, 950.0f, 0.0f}, true);
+        for (int i = 0; i < 4; ++i) {
+            room.spawn_enemy_at("zombie", {1330.0f + static_cast<float>(i) * 14.0f, 950.0f, 0.0f}, false, true);
+        }
+
+        for (int i = 0; i < 120; ++i) {
+            room.tick(1.0f / 60.0f);
+        }
+        const auto* bot = find_player(room.build_snapshot_for(1), bot_id);
+        REQUIRE(bot != nullptr);
+        REQUIRE(bot->frag_grenades < 2);
+    }
+
+    SECTION("IDF bot withholds Frag Grenade when a human teammate is inside the blast zone") {
+        MatchRoom room(7007, GameMode::ClearTheZone, *map, 707, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Lead", "idf", err));
+        REQUIRE(room.add_bot(1, "idf", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+        room.spawn_enemy_at("zombie", {5000.0f, 950.0f, 0.0f}, false, false);
+        REQUIRE(room.apply_cheat(1, {CheatAction::ToggleGodMode, "", 0}, err));
+
+        const std::uint32_t bot_id = room.build_lobby_state().players[1].player_id;
+        for (int i = 0; i < 220; ++i) {
+            room.tick(1.0f / 60.0f);
+        }
+
+        room.set_player_position_for_test(bot_id, {1000.0f, 950.0f, 0.0f}, true);
+        room.set_player_position_for_test(1, {1345.0f, 950.0f, 0.0f}, true);
+        for (int i = 0; i < 4; ++i) {
+            room.spawn_enemy_at("zombie", {1330.0f + static_cast<float>(i) * 14.0f, 950.0f, 0.0f}, false, true);
+        }
+
+        for (int i = 0; i < 90; ++i) {
+            room.tick(1.0f / 60.0f);
+        }
+        const auto* bot = find_player(room.build_snapshot_for(1), bot_id);
+        REQUIRE(bot != nullptr);
+        REQUIRE(bot->frag_grenades == 2);
+    }
+
+    SECTION("P90 bot calls Airstrike on a dense enemy group while squad is safely grouped") {
+        MatchRoom room(7008, GameMode::ClearTheZone, *map, 708, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Lead", "idf", err));
+        REQUIRE(room.add_bot(1, "p90", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+        room.spawn_enemy_at("zombie", {5000.0f, 950.0f, 0.0f}, false, false);
+
+        const std::uint32_t p90_id = room.build_lobby_state().players[1].player_id;
+        for (int i = 0; i < 220; ++i) {
+            room.tick(1.0f / 60.0f);
+        }
+
+        room.set_player_position_for_test(1, {1000.0f, 950.0f, 0.0f}, true);
+        room.set_player_position_for_test(p90_id, {1030.0f, 950.0f, 0.0f}, true);
+        for (int i = 0; i < 5; ++i) {
+            room.spawn_enemy_at("zombie", {1460.0f + static_cast<float>(i) * 16.0f, 985.0f, 0.0f}, false, false);
+        }
+
+        bool saw_airstrike = false;
+        for (int i = 0; i < 120; ++i) {
+            room.tick(1.0f / 60.0f);
+            const auto snap = room.build_snapshot_for(1);
+            for (const auto& pr : snap.projectiles) {
+                if (pr.kind == NetProjectileKind::AirstrikeBomb) saw_airstrike = true;
+            }
+            if (const auto* p90 = find_player(snap, p90_id); p90 && p90->skill_cooldown > 0.0f) {
+                saw_airstrike = true;
+            }
+        }
+        REQUIRE(saw_airstrike);
+    }
 }

@@ -3,8 +3,8 @@ display_name: Sunset Plaza
 theme_dir: media/backgrounds/War3
 music_playlist: map_sunset
 width: 5760.0
-road_y_min: 912.0
-road_y_max: 1055.0
+road_y_min: 760.0
+road_y_max: 1060.0
 circular_wrap: false
 threat:
   spawn_mult: 1.40
@@ -42,79 +42,79 @@ layers:
 obstacles:
   - kind: bricks1
     x: 860.0
-    y: 990.0
+    y: 930.0
     half_w: 76.0
-    half_d: 24.0
+    half_d: 17.0
     blocks_bullets: false
   - kind: bricks2
     x: 1820.0
-    y: 950.0
+    y: 840.0
     half_w: 72.0
-    half_d: 22.0
+    half_d: 16.0
     blocks_bullets: false
   - kind: bricks3
     x: 2880.0
-    y: 1012.0
+    y: 980.0
     half_w: 108.0
-    half_d: 26.0
+    half_d: 18.0
     blocks_bullets: false
   - kind: bricks1
     x: 3940.0
-    y: 955.0
+    y: 855.0
     half_w: 76.0
-    half_d: 24.0
+    half_d: 17.0
     blocks_bullets: false
   - kind: bricks2
     x: 4920.0
-    y: 1000.0
+    y: 950.0
     half_w: 72.0
-    half_d: 22.0
+    half_d: 16.0
     blocks_bullets: false
   - kind: bricks2
     x: 1400.0
-    y: 933.0
+    y: 810.0
     half_w: 72.0
-    half_d: 22.0
+    half_d: 16.0
     blocks_bullets: true
   - kind: bricks2
     x: 1400.0
-    y: 1033.0
+    y: 1010.0
     half_w: 72.0
-    half_d: 22.0
+    half_d: 16.0
     blocks_bullets: true
   - kind: bricks2
     x: 2500.0
-    y: 933.0
+    y: 810.0
     half_w: 72.0
-    half_d: 22.0
+    half_d: 16.0
     blocks_bullets: true
   - kind: bricks2
     x: 2500.0
-    y: 1033.0
+    y: 1010.0
     half_w: 72.0
-    half_d: 22.0
+    half_d: 16.0
     blocks_bullets: true
   - kind: bricks2
     x: 3500.0
-    y: 933.0
+    y: 810.0
     half_w: 72.0
-    half_d: 22.0
+    half_d: 16.0
     blocks_bullets: true
   - kind: bricks2
     x: 3500.0
-    y: 1033.0
+    y: 1010.0
     half_w: 72.0
-    half_d: 22.0
+    half_d: 16.0
     blocks_bullets: true
   - kind: bricks2
     x: 4400.0
-    y: 933.0
+    y: 810.0
     half_w: 72.0
-    half_d: 22.0
+    half_d: 16.0
     blocks_bullets: true
   - kind: bricks2
     x: 4400.0
-    y: 1033.0
+    y: 1010.0
     half_w: 72.0
-    half_d: 22.0
+    half_d: 16.0
     blocks_bullets: true

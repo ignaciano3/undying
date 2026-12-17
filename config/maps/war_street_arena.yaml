@@ -3,8 +3,8 @@ display_name: Ruined Boulevard
 theme_dir: media/backgrounds/War1
 music_playlist: map_street
 width: 5760.0
-road_y_min: 905.0
-road_y_max: 1055.0
+road_y_min: 760.0
+road_y_max: 1060.0
 circular_wrap: false
 threat:
   spawn_mult: 1.00
@@ -46,43 +46,43 @@ layers:
 obstacles:
   - kind: crater1
     x: 820.0
-    y: 985.0
+    y: 920.0
     half_w: 88.0
-    half_d: 26.0
+    half_d: 18.0
     blocks_bullets: false
   - kind: crater2
     x: 1840.0
-    y: 945.0
+    y: 790.0
     half_w: 96.0
-    half_d: 28.0
+    half_d: 18.0
     blocks_bullets: false
   - kind: crater3
     x: 2860.0
-    y: 1015.0
+    y: 990.0
     half_w: 84.0
-    half_d: 24.0
+    half_d: 17.0
     blocks_bullets: false
   - kind: crater1
     x: 3920.0
-    y: 960.0
+    y: 860.0
     half_w: 88.0
-    half_d: 26.0
+    half_d: 18.0
     blocks_bullets: false
   - kind: crater2
     x: 4860.0
-    y: 1005.0
+    y: 970.0
     half_w: 92.0
-    half_d: 26.0
+    half_d: 18.0
     blocks_bullets: false
   - kind: crater1
     x: 3400.0
-    y: 925.0
+    y: 805.0
     half_w: 88.0
-    half_d: 20.0
+    half_d: 16.0
     blocks_bullets: false
   - kind: crater1
     x: 3400.0
-    y: 1035.0
+    y: 1015.0
     half_w: 88.0
-    half_d: 20.0
+    half_d: 16.0
     blocks_bullets: false

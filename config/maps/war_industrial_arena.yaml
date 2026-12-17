@@ -3,8 +3,8 @@ display_name: Ashen Industrial
 theme_dir: media/backgrounds/War2
 music_playlist: map_industrial
 width: 5760.0
-road_y_min: 905.0
-road_y_max: 1055.0
+road_y_min: 760.0
+road_y_max: 1060.0
 circular_wrap: false
 threat:
   spawn_mult: 1.25
@@ -42,67 +42,67 @@ layers:
 obstacles:
   - kind: cracks1
     x: 940.0
-    y: 985.0
+    y: 920.0
     half_w: 112.0
-    half_d: 24.0
+    half_d: 17.0
     blocks_bullets: false
   - kind: cracks2
     x: 1960.0
-    y: 945.0
+    y: 835.0
     half_w: 120.0
-    half_d: 26.0
+    half_d: 18.0
     blocks_bullets: false
   - kind: cracks1
     x: 3040.0
-    y: 1010.0
+    y: 975.0
     half_w: 112.0
-    half_d: 24.0
+    half_d: 17.0
     blocks_bullets: false
   - kind: cracks2
     x: 4120.0
-    y: 960.0
+    y: 865.0
     half_w: 120.0
-    half_d: 26.0
+    half_d: 18.0
     blocks_bullets: false
   - kind: cracks1
     x: 5020.0
-    y: 995.0
+    y: 945.0
     half_w: 112.0
-    half_d: 24.0
+    half_d: 17.0
     blocks_bullets: false
   - kind: cracks1
     x: 2500.0
-    y: 927.0
+    y: 805.0
     half_w: 112.0
-    half_d: 24.0
+    half_d: 17.0
     blocks_bullets: false
   - kind: cracks1
     x: 2500.0
-    y: 1033.0
+    y: 1015.0
     half_w: 112.0
-    half_d: 24.0
+    half_d: 17.0
     blocks_bullets: false
   - kind: cracks1
     x: 3600.0
-    y: 927.0
+    y: 805.0
     half_w: 112.0
-    half_d: 24.0
+    half_d: 17.0
     blocks_bullets: false
   - kind: cracks1
     x: 3600.0
-    y: 1033.0
+    y: 1015.0
     half_w: 112.0
-    half_d: 24.0
+    half_d: 17.0
     blocks_bullets: false
   - kind: cracks1
     x: 4700.0
-    y: 927.0
+    y: 805.0
     half_w: 112.0
-    half_d: 24.0
+    half_d: 17.0
     blocks_bullets: false
   - kind: cracks1
     x: 4700.0
-    y: 1033.0
+    y: 1015.0
     half_w: 112.0
-    half_d: 24.0
+    half_d: 17.0
     blocks_bullets: false

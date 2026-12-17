@@ -162,7 +162,7 @@ struct ServerConfig {
 
 struct GameplayConfig {
     float depth_speed_ratio = 0.65f;
-    float min_depth_scale = 0.88f;
+    float min_depth_scale = 0.74f;
     float max_depth_scale = 1.08f;
     float downed_bleedout_sec = 30.0f;
     float revive_channel_sec = 3.0f;
