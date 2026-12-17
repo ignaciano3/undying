@@ -1,13 +1,13 @@
 id: scout_rifle
 display_name: Scout Marksman Rifle
 fire_mode: single_pierce
-damage: 75.0
+damage: 50.0
 close_range: 700.0
 max_range: 1400.0
 long_range_damage_multiplier: 0.90
 bullets_per_burst: 1
-magazine_capacity: 20
-max_reserve_ammo: 80
+magazine_capacity: 10
+max_reserve_ammo: 60
 reload_time_sec: 2.4
 fire_cooldown_sec: 0.55
 pierces_targets: true

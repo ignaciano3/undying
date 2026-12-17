@@ -7,7 +7,7 @@ max_range: 960.0
 long_range_damage_multiplier: 0.85
 bullets_per_burst: 10
 magazine_capacity: 30
-max_reserve_ammo: 210
+max_reserve_ammo: 180
 reload_time_sec: 1.7
 fire_cooldown_sec: 0.16
 pierces_targets: false
