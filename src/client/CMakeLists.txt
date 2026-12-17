@@ -25,3 +25,12 @@ target_link_libraries(undying_client
 )
 
 undying_stage_runtime_files(undying_client WITH_MEDIA)
+
+if(WIN32)
+    set_target_properties(undying_client PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()
+
+install(TARGETS undying_client
+    RUNTIME DESTINATION .
+    COMPONENT runtime
+)

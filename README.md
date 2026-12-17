@@ -64,3 +64,23 @@ All soldiers, weapons, enemies, maps, chunks, gameplay tuning, SFX, and music pl
 - `config/maps/*.yaml` & `config/chunks/*.yaml`
 - `config/gameplay.yaml`, `config/server.yaml`, `config/client.yaml`
 - `config/audio.yaml` (drop custom music tracks into `media/music/` or SFX into `media/sfx/`)
+
+## Packaging & Releasing (GitHub Releases)
+
+To build a stripped Release package locally into `dist/`:
+
+```bash
+cmake -B build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release -j
+ctest --test-dir build-release --output-on-failure
+cpack --config build-release/CPackConfig.cmake -B dist
+```
+
+Pushing a version tag matching `v*` triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which builds and tests Linux (`x86_64`), Windows (`x86_64`), and macOS (`arm64`) release archives, generates `SHA256SUMS.txt`, and publishes a GitHub Release:
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+You can also trigger the workflow manually from the GitHub Actions tab (**Run workflow**) to produce dry-run build artifacts without creating a release.

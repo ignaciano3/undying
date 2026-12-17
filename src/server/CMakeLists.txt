@@ -30,3 +30,8 @@ target_link_libraries(undying_server
 )
 
 undying_stage_runtime_files(undying_server)
+
+install(TARGETS undying_server
+    RUNTIME DESTINATION .
+    COMPONENT runtime
+)

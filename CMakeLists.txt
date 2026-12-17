@@ -23,6 +23,9 @@ if(MSVC)
 else()
     target_compile_options(undying_warnings INTERFACE -Wall -Wextra -Wpedantic)
 endif()
+if(WIN32)
+    target_compile_definitions(undying_warnings INTERFACE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
 
 # Vendored dependencies
 add_subdirectory(vendor)
@@ -65,4 +68,38 @@ endif()
 if(UNDYING_BUILD_TESTS)
     enable_testing()
     add_subdirectory(tests)
+endif()
+
+if(PROJECT_IS_TOP_LEVEL)
+    install(DIRECTORY "${CMAKE_SOURCE_DIR}/config"
+        DESTINATION .
+        COMPONENT runtime
+    )
+    install(DIRECTORY "${CMAKE_SOURCE_DIR}/media"
+        DESTINATION .
+        COMPONENT runtime
+    )
+    install(FILES "${CMAKE_SOURCE_DIR}/README.md"
+        DESTINATION .
+        COMPONENT runtime
+    )
+
+    set(CPACK_PACKAGE_NAME "undying")
+    set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
+    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "${PROJECT_DESCRIPTION}")
+    if(WIN32 OR APPLE)
+        set(CPACK_GENERATOR "ZIP")
+    else()
+        set(CPACK_GENERATOR "TGZ")
+    endif()
+    set(CPACK_STRIP_FILES TRUE)
+    set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY TRUE)
+    if(NOT CPACK_PACKAGE_FILE_NAME)
+        string(TOLOWER "${CMAKE_SYSTEM_NAME}" _cpack_os)
+        set(CPACK_PACKAGE_FILE_NAME "undying-${PROJECT_VERSION}-${_cpack_os}-${CMAKE_SYSTEM_PROCESSOR}")
+    endif()
+    # Only package the 'runtime' component so vendored third-party install
+    # rules (such as ENet's static library and headers) are excluded.
+    set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};${PROJECT_NAME};runtime;/")
+    include(CPack)
 endif()
