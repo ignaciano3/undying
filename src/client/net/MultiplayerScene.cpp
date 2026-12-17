@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <filesystem>
 #include <unordered_set>
 
@@ -17,6 +18,49 @@ constexpr float kMaxThrowChargeSec = 1.15f;
 bool is_looping_anim(net::NetAnimState state) noexcept {
     return state == net::NetAnimState::Idle || state == net::NetAnimState::Walk || state == net::NetAnimState::Run ||
            state == net::NetAnimState::Protect;
+}
+
+struct PlayerDisplayInfo {
+    std::string name;
+    bool is_bot = false;
+};
+
+PlayerDisplayInfo lookup_player_info(const NetworkClient& net, std::uint32_t player_id) {
+    PlayerDisplayInfo info;
+    info.is_bot = net::is_bot_player_id(player_id);
+    if (const auto& lobby = net.lobby_state()) {
+        for (const auto& p : lobby->players) {
+            if (p.player_id == player_id) {
+                info.name = p.name;
+                info.is_bot = info.is_bot || p.is_bot;
+                return info;
+            }
+        }
+    }
+    info.name = "Player #" + std::to_string(player_id);
+    return info;
+}
+
+std::string resolve_paused_by(const NetworkClient& net, std::uint32_t player_id) {
+    if (player_id == net.player_id()) {
+        return "You";
+    }
+    return lookup_player_info(net, player_id).name;
+}
+
+void draw_audio_controls(AudioManager& audio) {
+    bool muted = audio.muted();
+    if (ImGui::Checkbox("Mute Audio", &muted)) {
+        audio.set_muted(muted);
+    }
+    float music_v = audio.music_volume();
+    if (ImGui::SliderFloat("Music Volume", &music_v, 0.0f, 1.0f)) {
+        audio.set_music_volume(music_v);
+    }
+    float sfx_v = audio.sfx_volume();
+    if (ImGui::SliderFloat("SFX Volume", &sfx_v, 0.0f, 1.0f)) {
+        audio.set_sfx_volume(sfx_v);
+    }
 }
 
 } // namespace
@@ -93,29 +137,41 @@ void MultiplayerScene::enter_match(const net::LobbyStateMsg& lobby) {
 }
 
 void MultiplayerScene::handle_event(const SDL_Event& event) {
+    const auto& snap = net_.latest_snapshot();
+    const bool is_paused = snap && snap->paused && !snap->match_over;
+
     if (event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat) {
+        if ((event.key.key == SDLK_ESCAPE || event.key.key == SDLK_P) &&
+            snap && !snap->match_over && !ImGui::GetIO().WantTextInput) {
+            net_.set_paused(!snap->paused);
+            return;
+        }
         if (event.key.key == SDLK_F1) {
             show_inspector_ = !show_inspector_;
         } else if (event.key.key == SDLK_F2) {
             renderer_.set_debug_overlay(!renderer_.debug_overlay());
-        } else if (event.key.key == SDLK_R) {
-            pending_edge_flags_ |= net::InputFlags::kReload;
-        } else if (event.key.key == SDLK_K || event.key.key == SDLK_F) {
-            pending_edge_flags_ |= net::InputFlags::kShove;
-        } else if (event.key.key == SDLK_Q) {
-            pending_edge_flags_ |= net::InputFlags::kSwitchWeapon;
-        } else if (event.key.key == SDLK_TAB || event.key.key == SDLK_C) {
-            pending_edge_flags_ |= net::InputFlags::kCycleGrenade;
-        } else if (event.key.key == SDLK_H) {
-            pending_edge_flags_ |= net::InputFlags::kHealSelf;
-        } else if (event.key.key == SDLK_G) {
-            charging_throw_ = true;
-            throw_charge_sec_ = 0.0f;
+        } else if (!is_paused) {
+            if (event.key.key == SDLK_R) {
+                pending_edge_flags_ |= net::InputFlags::kReload;
+            } else if (event.key.key == SDLK_K || event.key.key == SDLK_F) {
+                pending_edge_flags_ |= net::InputFlags::kShove;
+            } else if (event.key.key == SDLK_Q) {
+                pending_edge_flags_ |= net::InputFlags::kSwitchWeapon;
+            } else if (event.key.key == SDLK_TAB || event.key.key == SDLK_C) {
+                pending_edge_flags_ |= net::InputFlags::kCycleGrenade;
+            } else if (event.key.key == SDLK_H) {
+                pending_edge_flags_ |= net::InputFlags::kHealSelf;
+            } else if (event.key.key == SDLK_G) {
+                charging_throw_ = true;
+                throw_charge_sec_ = 0.0f;
+            }
         }
     } else if (event.type == SDL_EVENT_KEY_UP) {
         if (event.key.key == SDLK_G && charging_throw_) {
-            pending_throw_charge_ = std::clamp(throw_charge_sec_ / kMaxThrowChargeSec, 0.0f, 1.0f);
-            pending_edge_flags_ |= net::InputFlags::kThrowRelease;
+            if (!is_paused) {
+                pending_throw_charge_ = std::clamp(throw_charge_sec_ / kMaxThrowChargeSec, 0.0f, 1.0f);
+                pending_edge_flags_ |= net::InputFlags::kThrowRelease;
+            }
             charging_throw_ = false;
             throw_charge_sec_ = 0.0f;
         }
@@ -298,50 +354,60 @@ void MultiplayerScene::update(float dt) {
     const float clamped_dt = std::clamp(dt, 0.0f, 0.05f);
     renderer_.update_ambient(clamped_dt);
 
-    if (charging_throw_) {
-        throw_charge_sec_ = std::min(kMaxThrowChargeSec, throw_charge_sec_ + clamped_dt);
-    }
-
     if (net_.snapshot_counter() != last_snapshot_counter_ && net_.latest_snapshot()) {
         last_snapshot_counter_ = net_.snapshot_counter();
         ingest_snapshot(*net_.latest_snapshot());
     }
     ingest_combat_events();
 
-    // Send sequenced player inputs at ~60 Hz
-    input_send_accum_ += clamped_dt;
-    if (input_send_accum_ >= (1.0f / 60.0f) || pending_edge_flags_ != 0) {
-        input_send_accum_ = 0.0f;
-        const bool ui_wants_kb = ImGui::GetIO().WantCaptureKeyboard;
-        const bool* keys = SDL_GetKeyboardState(nullptr);
+    const bool is_paused =
+        net_.latest_snapshot() && net_.latest_snapshot()->paused && !net_.latest_snapshot()->match_over;
 
-        net::ClientInputMsg inp{};
-        inp.input_seq = ++input_seq_;
-        inp.flags = pending_edge_flags_;
-        inp.throw_charge = pending_throw_charge_;
+    if (is_paused) {
         pending_edge_flags_ = 0;
         pending_throw_charge_ = 0.0f;
-
-        if (!ui_wants_kb) {
-            if (keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT]) inp.move_x -= 1.0f;
-            if (keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT]) inp.move_x += 1.0f;
-            if (keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP]) inp.move_y -= 1.0f;
-            if (keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN]) inp.move_y += 1.0f;
-            if (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT] ||
-                ((SDL_GetModState() & SDL_KMOD_SHIFT) != 0)) {
-                inp.flags |= net::InputFlags::kSprint;
-            }
-            if (keys[SDL_SCANCODE_J] || keys[SDL_SCANCODE_SPACE]) {
-                inp.flags |= net::InputFlags::kShoot;
-            }
-            if (keys[SDL_SCANCODE_K] || keys[SDL_SCANCODE_F]) {
-                inp.flags |= net::InputFlags::kShove;
-            }
-            if (keys[SDL_SCANCODE_E]) {
-                inp.flags |= net::InputFlags::kInteract;
-            }
+        charging_throw_ = false;
+        throw_charge_sec_ = 0.0f;
+    } else {
+        if (charging_throw_) {
+            throw_charge_sec_ = std::min(kMaxThrowChargeSec, throw_charge_sec_ + clamped_dt);
         }
-        net_.send_input(inp);
+
+        // Send sequenced player inputs at ~60 Hz
+        input_send_accum_ += clamped_dt;
+        if (input_send_accum_ >= (1.0f / 60.0f) || pending_edge_flags_ != 0) {
+            input_send_accum_ = 0.0f;
+            const bool ui_wants_kb = ImGui::GetIO().WantCaptureKeyboard;
+            const bool* keys = SDL_GetKeyboardState(nullptr);
+
+            net::ClientInputMsg inp{};
+            inp.input_seq = ++input_seq_;
+            inp.flags = pending_edge_flags_;
+            inp.throw_charge = pending_throw_charge_;
+            pending_edge_flags_ = 0;
+            pending_throw_charge_ = 0.0f;
+
+            if (!ui_wants_kb) {
+                if (keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT]) inp.move_x -= 1.0f;
+                if (keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT]) inp.move_x += 1.0f;
+                if (keys[SDL_SCANCODE_W] || keys[SDL_SCANCODE_UP]) inp.move_y -= 1.0f;
+                if (keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN]) inp.move_y += 1.0f;
+                if (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT] ||
+                    ((SDL_GetModState() & SDL_KMOD_SHIFT) != 0)) {
+                    inp.flags |= net::InputFlags::kSprint;
+                }
+                if (keys[SDL_SCANCODE_J] || keys[SDL_SCANCODE_SPACE]) {
+                    inp.flags |= net::InputFlags::kShoot;
+                }
+                if (keys[SDL_SCANCODE_K] || keys[SDL_SCANCODE_F]) {
+                    inp.flags |= net::InputFlags::kShove;
+                }
+                if (keys[SDL_SCANCODE_E]) {
+                    inp.flags |= net::InputFlags::kInteract;
+                }
+            }
+            net_.send_input(inp);
+        }
     }
 
     // Subtle automatic Bright <-> Pale atmosphere shift & dynamic combat music playlist driven by AI Director
@@ -445,6 +511,23 @@ void MultiplayerScene::render() {
     }
 
     for (const auto& [_, ve] : entities_) {
+        if (ve.state.kind == net::NetEntityKind::Soldier && ve.state.alive) {
+            if (ve.state.downed) {
+                const float bleed_frac = std::clamp(
+                    ve.state.bleedout_timer / std::max(0.1f, registry_.gameplay_config().downed_bleedout_sec),
+                    0.0f, 1.0f);
+                const float revive_frac = std::clamp(ve.state.revive_progress, 0.0f, 1.0f);
+                renderer_.submit_health_bar({ve.visual_pos, ve.height, bleed_frac, 0.0f, true, revive_frac});
+            } else if (ve.state.health < ve.state.max_health - 0.5f) {
+                const float frac =
+                    ve.state.max_health > 0.0f ? std::clamp(ve.state.health / ve.state.max_health, 0.0f, 1.0f) : 0.0f;
+                float temp_frac =
+                    ve.state.max_health > 0.0f ? std::clamp(ve.state.temp_health / ve.state.max_health, 0.0f, 1.0f) : 0.0f;
+                temp_frac = std::min(temp_frac, 1.0f - frac);
+                renderer_.submit_health_bar({ve.visual_pos, ve.height, frac, temp_frac, false, 0.0f});
+            }
+        }
+
         const auto* set = get_anim_set(ve.sprite_dir);
         if (!set) continue;
         if (const auto* clip = set->find_or_fallback(ve.anim.current_clip())) {
@@ -499,29 +582,50 @@ void MultiplayerScene::render() {
 }
 
 void MultiplayerScene::render_imgui(bool& wants_leave_match) {
-    // Compact Top-Left Squad & Match HUD
-    ImGui::SetNextWindowPos(ImVec2(16.0f, 16.0f), ImGuiCond_Always);
-    ImGui::SetNextWindowBgAlpha(0.75f);
-    ImGui::Begin("##MultiplayerHUD", nullptr,
-                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove);
+    constexpr ImGuiWindowFlags kHudFlags =
+        ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
+        ImGuiWindowFlags_NoMove;
 
+    const ImVec2 vp_size = ImGui::GetMainViewport()->Size;
     const auto& snap = net_.latest_snapshot();
-    ImGui::Text("Match #%u  |  Ping: %u ms  |  Time: %.1fs  |  Kills: %u  |  Bullets: %u",
-                match_id_, net_.ping_ms(), snap ? snap->elapsed_sec : 0.0f, snap ? snap->kills : 0U,
-                snap ? snap->bullets_fired : 0U);
+
+    // Collect & sort squad soldiers deterministically (local player first, then by player_id)
+    std::vector<const VisualEntity*> soldiers;
+    const net::NetEntityState* local_state = nullptr;
+    const SoldierDef* local_sdef = nullptr;
+    bool offscreen_left_alert = false;
+    bool offscreen_right_alert = false;
+
+    for (const auto& [_, ve] : entities_) {
+        if (ve.state.kind != net::NetEntityKind::Soldier) continue;
+        soldiers.push_back(&ve);
+        if (ve.state.owner_player_id == net_.player_id()) {
+            local_state = &ve.state;
+            local_sdef = registry_.find_soldier_by_id(ve.state.content_id);
+        }
+        if (ve.state.downed || ve.state.pinned) {
+            if (ve.visual_pos.x < camera_.x + 40.0f) offscreen_left_alert = true;
+            if (ve.visual_pos.x > camera_.x + kVirtualWidth - 40.0f) offscreen_right_alert = true;
+        }
+    }
+    std::sort(soldiers.begin(), soldiers.end(), [local_id = net_.player_id()](const VisualEntity* a, const VisualEntity* b) {
+        const bool a_local = (a->state.owner_player_id == local_id);
+        const bool b_local = (b->state.owner_player_id == local_id);
+        if (a_local != b_local) return a_local;
+        return a->state.owner_player_id < b->state.owner_player_id;
+    });
+
+    // 1. Top-Center Objective Banner
+    ImGui::SetNextWindowPos(ImVec2(vp_size.x * 0.5f, 16.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.78f);
+    ImGui::Begin("##ObjectiveBanner", nullptr, kHudFlags);
+    ImGui::SetWindowFontScale(1.3f);
     if (snap) {
-        ImGui::SameLine();
-        const ImVec4 phase_col = (snap->director_phase == net::DirectorPhase::Peak)
-                                     ? ImVec4(1.0f, 0.35f, 0.35f, 1.0f)
-                                     : (snap->director_phase == net::DirectorPhase::Relax
-                                            ? ImVec4(0.45f, 0.90f, 0.55f, 1.0f)
-                                            : ImVec4(1.0f, 0.82f, 0.35f, 1.0f));
-        ImGui::TextColored(phase_col, "  [%s]", std::string(net::director_phase_name(snap->director_phase)).c_str());
         if (active_mode_ == net::GameMode::ClearTheZone) {
-            ImGui::Text("Objective: Clear the Zone  |  Remaining Infected: %u",
+            ImGui::Text("Clear the Zone  |  Remaining Infected: %u",
                         static_cast<unsigned>(snap->remaining_enemies));
         } else if (active_mode_ == net::GameMode::Survival) {
-            ImGui::Text("Mode: Survival  |  Wave %u  |  Active Infected: %u",
+            ImGui::Text("Survival  |  Wave %u  |  Active Infected: %u",
                         static_cast<unsigned>(snap->wave_number), static_cast<unsigned>(snap->remaining_enemies));
         } else {
             if (snap->extraction_active) {
@@ -530,86 +634,157 @@ void MultiplayerScene::render_imgui(bool& wants_leave_match) {
             } else {
                 ImGui::TextUnformatted("Campaign Progress:");
                 ImGui::SameLine();
-                ImGui::ProgressBar(snap->campaign_progress, ImVec2(220.0f, 14.0f));
+                ImGui::ProgressBar(snap->campaign_progress, ImVec2(220.0f, 18.0f));
             }
         }
-    }
-    ImGui::Separator();
-
-    // Squad HP, Downed/Revive, Pinned & Local Loadout Readout
-    const net::NetEntityState* local_state = nullptr;
-    const SoldierDef* local_sdef = nullptr;
-    bool offscreen_left_alert = false;
-    bool offscreen_right_alert = false;
-
-    for (const auto& [_, ve] : entities_) {
-        if (ve.state.kind != net::NetEntityKind::Soldier) continue;
-        const auto* sdef = registry_.find_soldier_by_id(ve.state.content_id);
-        const bool is_local = (ve.state.owner_player_id == net_.player_id());
-        if (is_local) {
-            local_state = &ve.state;
-            local_sdef = sdef;
-        }
-
-        if (ve.state.downed || ve.state.pinned) {
-            if (ve.visual_pos.x < camera_.x + 40.0f) offscreen_left_alert = true;
-            if (ve.visual_pos.x > camera_.x + kVirtualWidth - 40.0f) offscreen_right_alert = true;
-        }
-
-        const float hp_frac =
-            ve.state.max_health > 0.0f ? std::clamp(ve.state.health / ve.state.max_health, 0.0f, 1.0f) : 0.0f;
-        ImGui::Text("%sP#%u (%s) [Downs %u/3]", is_local ? "[YOU] " : "", ve.state.owner_player_id,
-                    sdef ? sdef->display_name.c_str() : "Soldier", static_cast<unsigned>(ve.state.downs_count));
         ImGui::SameLine();
-        if (!ve.state.alive) {
-            ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.6f, 1.0f), "DEAD");
-        } else if (ve.state.downed) {
-            ImGui::TextColored(ImVec4(1.0f, 0.3f, 0.3f, 1.0f), "DOWNED (%.1fs) — Hold E to Revive!",
-                               ve.state.bleedout_timer);
-            if (ve.state.revive_progress > 0.01f) {
-                ImGui::SameLine();
-                ImGui::ProgressBar(ve.state.revive_progress, ImVec2(110.0f, 14.0f), "Reviving");
+        const ImVec4 phase_col = (snap->director_phase == net::DirectorPhase::Peak)
+                                     ? ImVec4(1.0f, 0.35f, 0.35f, 1.0f)
+                                     : (snap->director_phase == net::DirectorPhase::Relax
+                                            ? ImVec4(0.45f, 0.90f, 0.55f, 1.0f)
+                                            : ImVec4(1.0f, 0.82f, 0.35f, 1.0f));
+        ImGui::TextColored(phase_col, " [%s]", std::string(net::director_phase_name(snap->director_phase)).c_str());
+    } else {
+        ImGui::TextUnformatted("Awaiting Match State...");
+    }
+    ImGui::SetWindowFontScale(1.0f);
+    ImGui::End();
+
+    // 2. Top-Right Match Stats
+    ImGui::SetNextWindowPos(ImVec2(vp_size.x - 16.0f, 16.0f), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.75f);
+    ImGui::Begin("##MatchStatsHUD", nullptr, kHudFlags);
+    ImGui::Text("Match #%u  |  Ping: %u ms", match_id_, net_.ping_ms());
+    ImGui::Text("Time: %.1fs  |  Kills: %u  |  Bullets: %u",
+                snap ? snap->elapsed_sec : 0.0f,
+                snap ? snap->kills : 0U,
+                snap ? snap->bullets_fired : 0U);
+    ImGui::End();
+
+    // 3. Top-Left Squad Panel
+    ImGui::SetNextWindowPos(ImVec2(16.0f, 16.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(0.75f);
+    ImGui::Begin("##SquadHUD", nullptr, kHudFlags);
+    if (soldiers.empty()) {
+        ImGui::TextDisabled("Deploying squad...");
+    } else {
+        const int max_downs = std::max(1, registry_.gameplay_config().max_downs_before_death);
+        for (std::size_t i = 0; i < soldiers.size(); ++i) {
+            const auto& ve = *soldiers[i];
+            const auto* sdef = registry_.find_soldier_by_id(ve.state.content_id);
+            const bool is_local = (ve.state.owner_player_id == net_.player_id());
+            const PlayerDisplayInfo pinfo = lookup_player_info(net_, ve.state.owner_player_id);
+
+            if (i > 0) {
+                ImGui::Spacing();
             }
-        } else {
-            ImGui::ProgressBar(hp_frac, ImVec2(130.0f, 14.0f));
-            if (ve.state.temp_health > 0.5f) {
-                ImGui::SameLine();
-                ImGui::TextColored(ImVec4(0.45f, 0.85f, 1.0f, 1.0f), "+%.0f temp", ve.state.temp_health);
+
+            std::string label;
+            if (pinfo.is_bot) {
+                label += "[AI] ";
             }
-            if (ve.state.pinned) {
-                ImGui::SameLine();
-                ImGui::TextColored(ImVec4(1.0f, 0.25f, 0.25f, 1.0f), "PINNED! Shove/Shoot Jumper!");
+            label += pinfo.name;
+            if (is_local) {
+                label += " (You)";
+            }
+
+            ImGui::Text("%s — %s", label.c_str(), sdef ? sdef->display_name.c_str() : "Soldier");
+            ImGui::SameLine();
+            const ImVec4 downs_col = ve.state.downs_count > 0
+                                         ? ImVec4(1.0f, 0.70f, 0.28f, 1.0f)
+                                         : ImVec4(0.72f, 0.76f, 0.80f, 1.0f);
+            ImGui::TextColored(downs_col, " [Downs %u/%d]", static_cast<unsigned>(ve.state.downs_count), max_downs);
+
+            if (!ve.state.alive) {
+                ImGui::TextColored(ImVec4(0.6f, 0.6f, 0.6f, 1.0f), "DEAD");
+            } else if (ve.state.downed) {
+                ImGui::TextColored(ImVec4(1.0f, 0.30f, 0.30f, 1.0f), "DOWNED (%.1fs) — Hold E to Revive!",
+                                   ve.state.bleedout_timer);
+                if (ve.state.revive_progress > 0.01f) {
+                    ImGui::ProgressBar(ve.state.revive_progress, ImVec2(170.0f, 14.0f), "Reviving");
+                }
+            } else {
+                const float hp_frac =
+                    ve.state.max_health > 0.0f ? std::clamp(ve.state.health / ve.state.max_health, 0.0f, 1.0f) : 0.0f;
+                const ImVec4 hp_col = (hp_frac > 0.6f)
+                                          ? ImVec4(0.24f, 0.80f, 0.34f, 1.0f)
+                                          : (hp_frac > 0.3f ? ImVec4(0.92f, 0.76f, 0.22f, 1.0f)
+                                                            : ImVec4(0.90f, 0.25f, 0.25f, 1.0f));
+                char hp_buf[32];
+                std::snprintf(hp_buf, sizeof(hp_buf), "%.0f / %.0f", ve.state.health, ve.state.max_health);
+                ImGui::PushStyleColor(ImGuiCol_PlotHistogram, hp_col);
+                ImGui::ProgressBar(hp_frac, ImVec2(170.0f, 16.0f), hp_buf);
+                ImGui::PopStyleColor();
+
+                if (ve.state.temp_health > 0.5f) {
+                    ImGui::SameLine();
+                    ImGui::TextColored(ImVec4(0.45f, 0.85f, 1.0f, 1.0f), "+%.0f temp", ve.state.temp_health);
+                }
+                if (ve.state.pinned) {
+                    ImGui::SameLine();
+                    ImGui::TextColored(ImVec4(1.0f, 0.25f, 0.25f, 1.0f), "PINNED!");
+                }
             }
         }
     }
+    ImGui::End();
 
+    // 4. Bottom-Left Loadout Panel
     if (local_state && local_sdef) {
-        ImGui::Separator();
+        ImGui::SetNextWindowPos(ImVec2(16.0f, vp_size.y - 16.0f), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
+        ImGui::SetNextWindowBgAlpha(0.78f);
+        ImGui::Begin("##LoadoutHUD", nullptr, kHudFlags);
+
         const WeaponDef* wdef = registry_.find_weapon(
             local_state->using_sidearm ? local_sdef->sidearm_weapon_id : local_sdef->primary_weapon_id);
-        ImGui::Text("Weapon [Q]: %s  |  Ammo: %d / %s  |  Item [H]: %s",
-                    wdef ? wdef->display_name.c_str() : "Weapon",
-                    static_cast<int>(local_state->mag_ammo),
-                    local_state->reserve_ammo < 0 ? "INF" : std::to_string(local_state->reserve_ammo).c_str(),
-                    std::string(net::net_consumable_name(local_state->consumable)).c_str());
-        if (local_sdef->signature_skill_id == "airstrike") {
-            ImGui::Text("Airstrike [G]: %s  |  Shove [K/F]: %s",
-                        local_state->skill_cooldown <= 0.05f ? "READY"
-                                                             : (std::to_string(static_cast<int>(local_state->skill_cooldown) + 1) + "s").c_str(),
-                        local_state->shove_cooldown <= 0.05f ? "READY" : "Cooling");
+        ImGui::Text("Weapon [Q]: %s", wdef ? wdef->display_name.c_str() : "Weapon");
+
+        const bool low_ammo =
+            wdef && static_cast<float>(local_state->mag_ammo) <= static_cast<float>(wdef->magazine_capacity) * 0.25f;
+        const std::string reserve_str =
+            local_state->reserve_ammo < 0 ? "INF" : std::to_string(local_state->reserve_ammo);
+
+        ImGui::SetWindowFontScale(1.6f);
+        if (low_ammo) {
+            ImGui::TextColored(ImVec4(1.0f, 0.30f, 0.30f, 1.0f), "%d / %s",
+                               static_cast<int>(local_state->mag_ammo), reserve_str.c_str());
         } else {
-            ImGui::Text("Grenades [G | Tab/C cycle]: %sFrag(%u)  %sSmoke(%u)  |  Shove [K/F]: %s",
-                        !local_state->selected_smoke ? ">" : "", static_cast<unsigned>(local_state->frag_grenades),
-                        local_state->selected_smoke ? ">" : "", static_cast<unsigned>(local_state->smoke_grenades),
-                        local_state->shove_cooldown <= 0.05f ? "READY" : "Cooling");
+            ImGui::Text("%d / %s", static_cast<int>(local_state->mag_ammo), reserve_str.c_str());
         }
+        ImGui::SetWindowFontScale(1.0f);
+
+        if (local_state->mag_ammo == 0) {
+            ImGui::SameLine();
+            ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.20f, 1.0f), "Press R to reload");
+        }
+
+        ImGui::Text("Item [H]: %s", std::string(net::net_consumable_name(local_state->consumable)).c_str());
+        const char* shove_status = local_state->shove_cooldown <= 0.05f ? "READY" : "Cooling";
+        if (local_sdef->signature_skill_id == "airstrike") {
+            const std::string strike_status =
+                local_state->skill_cooldown <= 0.05f
+                    ? "READY"
+                    : (std::to_string(static_cast<int>(local_state->skill_cooldown) + 1) + "s");
+            ImGui::Text("Airstrike [G]: %s  |  Shove [K/F]: %s", strike_status.c_str(), shove_status);
+        } else {
+            ImGui::Text("Grenades [G | Tab/C]: %sFrag(%u)  %sSmoke(%u)  |  Shove [K/F]: %s",
+                        !local_state->selected_smoke ? ">" : "",
+                        static_cast<unsigned>(local_state->frag_grenades),
+                        local_state->selected_smoke ? ">" : "",
+                        static_cast<unsigned>(local_state->smoke_grenades),
+                        shove_status);
+        }
+        ImGui::End();
     }
 
-    ImGui::TextDisabled("E: Pickup/Revive/Heal Ally | H: Use Medkit/Pills | Q: Sidearm | F1: Menu | F2: Hitboxes");
+    // 5. Bottom-Right Tiny Hint
+    ImGui::SetNextWindowPos(ImVec2(vp_size.x - 16.0f, vp_size.y - 16.0f), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
+    ImGui::SetNextWindowBgAlpha(0.65f);
+    ImGui::Begin("##HudHint", nullptr, kHudFlags);
+    ImGui::TextDisabled("ESC / P: Pause   |   F1: Dev Tools");
     ImGui::End();
 
     // Off-screen downed/pinned teammate alerts
-    const ImVec2 vp_size = ImGui::GetMainViewport()->Size;
     if (offscreen_left_alert) {
         ImGui::SetNextWindowPos(ImVec2(18.0f, vp_size.y * 0.5f), ImGuiCond_Always);
         ImGui::Begin("##OffLeft", nullptr,
@@ -622,6 +797,49 @@ void MultiplayerScene::render_imgui(bool& wants_leave_match) {
         ImGui::Begin("##OffRight", nullptr,
                      ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs);
         ImGui::TextColored(ImVec4(1.0f, 0.25f, 0.25f, 1.0f), "ALLY NEEDS HELP! >>>");
+        ImGui::End();
+    }
+
+    // Pause Overlay
+    if (snap && snap->paused && !snap->match_over) {
+        ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0.0f, 0.0f), vp_size, IM_COL32(0, 0, 0, 115));
+
+        const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
+        ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+        ImGui::SetNextWindowSize(ImVec2(460.0f, 0.0f), ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(0.94f);
+        ImGui::Begin("GAME PAUSED", nullptr,
+                     ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
+
+        const std::string paused_by = resolve_paused_by(net_, snap->paused_by_player_id);
+        ImGui::Text("Paused by %s", paused_by.c_str());
+        ImGui::Spacing();
+
+        if (ImGui::Button("Resume", ImVec2(-1.0f, 38.0f))) {
+            net_.set_paused(false);
+        }
+        if (ImGui::Button("Leave Match", ImVec2(-1.0f, 36.0f))) {
+            wants_leave_match = true;
+        }
+
+        ImGui::SeparatorText("Audio");
+        draw_audio_controls(audio_);
+
+        ImGui::SeparatorText("Controls");
+        ImGui::BulletText("WASD / Arrows: Move");
+        ImGui::BulletText("Shift: Sprint");
+        ImGui::BulletText("Space / J: Shoot");
+        ImGui::BulletText("R: Reload");
+        ImGui::BulletText("Q: Switch Weapon");
+        ImGui::BulletText("K / F: Shove");
+        ImGui::BulletText("G: Hold & Release Grenade / Airstrike");
+        ImGui::BulletText("Tab / C: Cycle Grenade");
+        ImGui::BulletText("E: Pickup / Revive / Heal Ally");
+        ImGui::BulletText("H: Use Medkit / Pills");
+        ImGui::BulletText("ESC / P: Pause");
+        ImGui::BulletText("F1: Dev Tools");
+        ImGui::BulletText("F2: Hitboxes");
+
         ImGui::End();
     }
 
@@ -744,18 +962,7 @@ void MultiplayerScene::render_imgui(bool& wants_leave_match) {
         if (ImGui::Checkbox("Debug Footprints (F2)", &dbg)) {
             renderer_.set_debug_overlay(dbg);
         }
-        bool muted = audio_.muted();
-        if (ImGui::Checkbox("Mute Audio", &muted)) {
-            audio_.set_muted(muted);
-        }
-        float music_v = audio_.music_volume();
-        if (ImGui::SliderFloat("Music Volume", &music_v, 0.0f, 1.0f)) {
-            audio_.set_music_volume(music_v);
-        }
-        float sfx_v = audio_.sfx_volume();
-        if (ImGui::SliderFloat("SFX Volume", &sfx_v, 0.0f, 1.0f)) {
-            audio_.set_sfx_volume(sfx_v);
-        }
+        draw_audio_controls(audio_);
 
         ImGui::SeparatorText("Developer / QA Cheats");
         if (!net_.server_cheats_enabled()) {

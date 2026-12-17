@@ -1,0 +1,353 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include "MatchRoom.hpp"
+#include "content/ContentRegistry.hpp"
+
+#include <algorithm>
+#include <vector>
+
+using namespace undying;
+using namespace undying::net;
+using namespace undying::server;
+
+namespace {
+
+const NetEntityState* find_player(const WorldSnapshotMsg& snap, std::uint32_t player_id) {
+    for (const auto& e : snap.entities) {
+        if (e.owner_player_id == player_id) return &e;
+    }
+    return nullptr;
+}
+
+const NetEntityState* find_entity(const WorldSnapshotMsg& snap, std::uint32_t entity_id) {
+    for (const auto& e : snap.entities) {
+        if (e.entity_id == entity_id) return &e;
+    }
+    return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("Lobby bot management enforces host permissions, capacity, readiness, and human-only room lifecycle",
+          "[server][bots][lobby]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+    const MapDef* map = registry.find_map("war_street_arena");
+    REQUIRE(map != nullptr);
+
+    MatchRoom room(4001, GameMode::ClearTheZone, *map, 101, registry);
+    std::string err;
+    REQUIRE(room.add_player(10, "Host", "idf", err));
+    REQUIRE(room.add_player(20, "Guest", "p90", err));
+
+    // Non-host cannot add or remove bots
+    REQUIRE_FALSE(room.add_bot(20, "scout", err));
+    REQUIRE_FALSE(room.add_bot(999, "scout", err));
+
+    // Unknown soldier class is rejected
+    REQUIRE_FALSE(room.add_bot(10, "nonexistent_class", err));
+
+    // Host adds 2 bots -> hits 4-player cap (2 humans + 2 bots)
+    REQUIRE(room.add_bot(10, "scout", err));
+    REQUIRE(room.add_bot(10, "scout", err));
+    REQUIRE_FALSE(room.add_bot(10, "idf", err)); // Cap at 4 total
+
+    const auto lobby = room.build_lobby_state();
+    REQUIRE(lobby.players.size() == 4);
+
+    std::vector<std::uint32_t> bot_ids;
+    for (const auto& p : lobby.players) {
+        if (p.is_bot) {
+            REQUIRE(is_bot_player_id(p.player_id));
+            REQUIRE(p.ready);
+            bot_ids.push_back(p.player_id);
+        } else {
+            REQUIRE_FALSE(is_bot_player_id(p.player_id));
+        }
+    }
+    REQUIRE(bot_ids.size() == 2);
+    REQUIRE(lobby.players[2].name != lobby.players[3].name); // Disambiguated duplicate class names
+
+    // player_ids() returns ONLY human player IDs
+    const auto human_ids = room.player_ids();
+    REQUIRE(human_ids.size() == 2);
+    REQUIRE(std::find(human_ids.begin(), human_ids.end(), 10) != human_ids.end());
+    REQUIRE(std::find(human_ids.begin(), human_ids.end(), 20) != human_ids.end());
+
+    // Non-host cannot remove bot; host can remove one
+    REQUIRE_FALSE(room.remove_bot(20, bot_ids[0], err));
+    REQUIRE(room.remove_bot(10, bot_ids[0], err));
+    REQUIRE(room.player_count() == 3);
+
+    // Host leaves -> transfers host to remaining HUMAN (20), not the bot
+    room.remove_player(10);
+    REQUIRE_FALSE(room.empty());
+    REQUIRE(room.host_player_id() == 20);
+    REQUIRE(room.player_ids() == std::vector<std::uint32_t>{20});
+
+    // Last human leaves -> room with only bots left becomes empty and clears bots
+    room.remove_player(20);
+    REQUIRE(room.empty());
+    REQUIRE(room.player_ids().empty());
+    REQUIRE(room.player_count() == 0);
+}
+
+TEST_CASE("AI friend soldiers spawn, follow leader, shoot threats, and defeat triggers if all humans die",
+          "[server][bots][combat]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+    const MapDef* map = registry.find_map("war_street_arena");
+    REQUIRE(map != nullptr);
+
+    MatchRoom room(4002, GameMode::ClearTheZone, *map, 202, registry);
+    std::string err;
+    REQUIRE(room.add_player(1, "Host", "idf", err));
+    REQUIRE(room.add_bot(1, "idf", err));
+    REQUIRE(room.add_bot(1, "scout", err));
+    REQUIRE(room.update_player(1, {"idf", true, true}, err));
+    REQUIRE(room.started());
+
+    // Cannot add/remove bots once match has started
+    REQUIRE_FALSE(room.add_bot(1, "p90", err));
+    const auto lobby = room.build_lobby_state();
+    std::uint32_t bot1_id = 0;
+    std::uint32_t bot2_id = 0;
+    for (const auto& p : lobby.players) {
+        if (p.is_bot) {
+            if (bot1_id == 0) {
+                bot1_id = p.player_id;
+            } else {
+                bot2_id = p.player_id;
+            }
+        }
+    }
+    REQUIRE(bot1_id != 0);
+    REQUIRE(bot2_id != 0);
+    REQUIRE_FALSE(room.remove_bot(1, bot1_id, err));
+
+    room.clear_enemies_for_test();
+    // Keep a distant enemy so ClearTheZone doesn't end during combat checks
+    room.spawn_enemy_at("zombie", {4500.0f, 950.0f, 0.0f}, false, false);
+
+    // Move leader far ahead -> bots sprint to catch up
+    const float bot1_start_x = find_player(room.build_snapshot_for(1), bot1_id)->pos.x;
+    room.set_player_position_for_test(1, {2200.0f, 950.0f, 0.0f}, true);
+    for (int i = 0; i < 120; ++i) {
+        room.tick(1.0f / 60.0f);
+    }
+    const auto snap_after_follow = room.build_snapshot_for(1);
+    const auto* b1 = find_player(snap_after_follow, bot1_id);
+    const auto* b2 = find_player(snap_after_follow, bot2_id);
+    REQUIRE(b1 != nullptr);
+    REQUIRE(b2 != nullptr);
+    REQUIRE(b1->pos.x > bot1_start_x + 300.0f);
+    REQUIRE(b2->pos.x > bot1_start_x + 300.0f);
+
+    // Bring leader & bots together, spawn an aligned zombie ~300px ahead of bot1 -> bot shoots it
+    room.set_player_position_for_test(1, {1200.0f, 950.0f, 0.0f}, true);
+    room.set_player_position_for_test(bot1_id, {1110.0f, 920.0f, 0.0f}, true);
+    room.set_player_position_for_test(bot2_id, {1050.0f, 980.0f, 0.0f}, true);
+
+    const std::uint32_t zid = room.spawn_enemy_at("zombie", {1410.0f, 920.0f, 0.0f}, false, false);
+    const float z_hp_before = find_entity(room.build_snapshot_for(1), zid)->health;
+    const std::uint32_t kills_before = room.kills();
+
+    for (int i = 0; i < 90; ++i) {
+        room.tick(1.0f / 60.0f);
+    }
+
+    const auto snap_combat = room.build_snapshot_for(1);
+    const auto* z_after = find_entity(snap_combat, zid);
+    const bool damaged_or_killed = (z_after == nullptr) || (!z_after->alive) || (z_after->health < z_hp_before) ||
+                                   (room.kills() > kills_before);
+    REQUIRE(damaged_or_killed);
+
+    // If all human soldiers permanently die, match ends in defeat even while bots are alive
+    room.damage_player_for_test(1, 200.0f); // 1st down
+    room.damage_player_for_test(1, 200.0f); // 2nd down
+    room.damage_player_for_test(1, 200.0f); // 3rd down -> dead
+    REQUIRE_FALSE(find_player(room.build_snapshot_for(1), 1)->alive);
+    REQUIRE(find_player(room.build_snapshot_for(1), bot1_id)->alive);
+    REQUIRE(room.match_over());
+    REQUIRE_FALSE(room.victory());
+}
+
+TEST_CASE("Server-authoritative pause freezes simulation, rejects inputs, and resumes cleanly",
+          "[server][pause]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+    const MapDef* map = registry.find_map("war_street_arena");
+    REQUIRE(map != nullptr);
+
+    MatchRoom room(4003, GameMode::ClearTheZone, *map, 303, registry);
+    std::string err;
+    REQUIRE(room.add_player(1, "P1", "idf", err));
+    REQUIRE(room.add_player(2, "P2", "p90", err));
+    REQUIRE(room.add_bot(1, "scout", err));
+
+    // Cannot pause before match starts
+    REQUIRE_FALSE(room.set_paused(1, true, err));
+
+    REQUIRE(room.start_match(err));
+    room.clear_enemies_for_test();
+    room.set_player_position_for_test(1, {800.0f, 950.0f, 0.0f}, true);
+    const std::uint32_t zid = room.spawn_enemy_at("zombie", {1200.0f, 950.0f, 0.0f}, false, true);
+
+    // Bots or unknown IDs cannot pause
+    const auto bot_id = room.build_lobby_state().players[2].player_id;
+    REQUIRE_FALSE(room.set_paused(bot_id, true, err));
+    REQUIRE_FALSE(room.set_paused(999, true, err));
+
+    // Advance a few ticks first
+    for (int i = 0; i < 10; ++i) {
+        room.tick(1.0f / 60.0f);
+    }
+
+    const auto snap_before_pause = room.build_snapshot_for(1);
+    const float p1_x_before = find_player(snap_before_pause, 1)->pos.x;
+    const float z_x_before = find_entity(snap_before_pause, zid)->pos.x;
+    const std::uint32_t tick_before = snap_before_pause.server_tick;
+    const float elapsed_before = snap_before_pause.elapsed_sec;
+
+    // Pause by player 1
+    REQUIRE(room.set_paused(1, true, err));
+    REQUIRE(room.paused());
+
+    // Submit movement/shoot inputs while paused (must be ignored)
+    room.submit_input(1, {50, 1.0f, 0.0f, InputFlags::kShoot | InputFlags::kReload, 0.0f});
+    for (int i = 0; i < 60; ++i) {
+        room.tick(1.0f / 60.0f);
+    }
+
+    const auto snap_while_paused = room.build_snapshot_for(1);
+    REQUIRE(snap_while_paused.paused);
+    REQUIRE(snap_while_paused.paused_by_player_id == 1);
+    REQUIRE(snap_while_paused.server_tick == tick_before);
+    REQUIRE(snap_while_paused.elapsed_sec == Catch::Approx(elapsed_before));
+    REQUIRE(find_player(snap_while_paused, 1)->pos.x == Catch::Approx(p1_x_before));
+    REQUIRE(find_entity(snap_while_paused, zid)->pos.x == Catch::Approx(z_x_before));
+
+    // Unpause -> clears stale inputs, simulation resumes
+    REQUIRE(room.set_paused(2, false, err));
+    REQUIRE_FALSE(room.paused());
+
+    room.tick(1.0f / 60.0f);
+    const auto snap_resumed = room.build_snapshot_for(1);
+    REQUIRE_FALSE(snap_resumed.paused);
+    REQUIRE(snap_resumed.paused_by_player_id == 0);
+    REQUIRE(snap_resumed.server_tick == tick_before + 1);
+    REQUIRE(snap_resumed.elapsed_sec > elapsed_before);
+    // Stale shoot/move was cleared on unpause so player 1 stayed put on first tick
+    REQUIRE(find_player(snap_resumed, 1)->pos.x == Catch::Approx(p1_x_before));
+
+    // If pausing player leaves the room while another human remains, room automatically unpauses
+    REQUIRE(room.set_paused(1, true, err));
+    REQUIRE(room.paused());
+    room.remove_player(1);
+    REQUIRE_FALSE(room.paused());
+}
+
+TEST_CASE("Initial map pickups are delayed and staggered by distance while spawn_pickup remains immediate",
+          "[server][pickups]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+    const MapDef* map = registry.find_map("war_street_arena");
+    REQUIRE(map != nullptr);
+
+    MatchRoom room(4004, GameMode::ClearTheZone, *map, 404, registry);
+    std::string err;
+    REQUIRE(room.add_player(1, "Solo", "idf", err));
+    REQUIRE(room.start_match(err));
+
+    // Replace active enemies with one distant calm zombie so ClearTheZone doesn't end during the timer test
+    room.clear_enemies_for_test();
+    room.spawn_enemy_at("zombie", {4500.0f, 950.0f, 0.0f}, false, false);
+
+    // t = 0: zero pickups
+    REQUIRE(room.build_snapshot_for(1).pickups.empty());
+
+    // t = 10s: still zero pickups
+    for (int i = 0; i < 100; ++i) {
+        room.tick(0.1f);
+    }
+    REQUIRE(room.build_snapshot_for(1).pickups.empty());
+
+    // Advance past 20s (to ~20.5s): first (nearest X) pickup appears
+    for (int i = 0; i < 105; ++i) {
+        room.tick(0.1f);
+    }
+    const auto snap_20 = room.build_snapshot_for(1);
+    REQUIRE(snap_20.pickups.size() == 1);
+    const float first_x = snap_20.pickups[0].x;
+
+    // Advance past 26s (to ~26.5s): second pickup appears with larger X
+    for (int i = 0; i < 60; ++i) {
+        room.tick(0.1f);
+    }
+    const auto snap_26 = room.build_snapshot_for(1);
+    REQUIRE(snap_26.pickups.size() == 2);
+    REQUIRE(snap_26.pickups[1].x > first_x);
+}
+
+TEST_CASE("Zombies and AI soldiers steer around curb-adjacent obstacles without getting stuck",
+          "[server][ai][navigation]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+    const MapDef* map = registry.find_map("war_street_arena");
+    REQUIRE(map != nullptr);
+
+    // war_street_arena has crater2 at x=1840, y=945, half_w=96, half_d=28 (road_y_min=905 -> only 12px gap above!)
+    SECTION("Multiple alerted zombies route around a curb-adjacent crater instead of wedging in the dead-end gap") {
+        MatchRoom room(4005, GameMode::ClearTheZone, *map, 505, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Runner", "idf", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+
+        room.set_player_position_for_test(1, {1600.0f, 945.0f, 0.0f}, true);
+        std::vector<std::uint32_t> zids;
+        for (int i = 0; i < 4; ++i) {
+            zids.push_back(
+                room.spawn_enemy_at("zombie", {2040.0f + static_cast<float>(i) * 26.0f, 945.0f, 0.0f}, false, true));
+        }
+
+        // Tick 4.0 seconds (240 frames) -> every zombie should route around the bottom of crater2 and clear x < 1744
+        for (int i = 0; i < 240; ++i) {
+            room.tick(1.0f / 60.0f);
+        }
+
+        const auto snap = room.build_snapshot_for(1);
+        for (std::uint32_t zid : zids) {
+            const auto* z = find_entity(snap, zid);
+            REQUIRE(z != nullptr);
+            REQUIRE(z->pos.x < 1744.0f);
+        }
+    }
+
+    SECTION("AI bot soldiers navigate around obstacles directly between them and the leader") {
+        MatchRoom room(4006, GameMode::ClearTheZone, *map, 606, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Leader", "idf", err));
+        REQUIRE(room.add_bot(1, "scout", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+        // Distant calm zombie so ClearTheZone stays active
+        room.spawn_enemy_at("zombie", {5000.0f, 950.0f, 0.0f}, false, false);
+
+        const auto bot_id = room.build_lobby_state().players[1].player_id;
+        // Leader is to the right of crater2 (x=1840, y=945); bot starts directly to the left on the same Y
+        room.set_player_position_for_test(1, {2140.0f, 945.0f, 0.0f}, true);
+        room.set_player_position_for_test(bot_id, {1620.0f, 945.0f, 0.0f}, true);
+
+        for (int i = 0; i < 180; ++i) {
+            room.tick(1.0f / 60.0f);
+        }
+
+        const auto snap = room.build_snapshot_for(1);
+        const auto* bot = find_player(snap, bot_id);
+        REQUIRE(bot != nullptr);
+        // Bot cleanly navigated past crater2's right edge (1840 + 96 = 1936)
+        REQUIRE(bot->pos.x > 1940.0f);
+    }
+}

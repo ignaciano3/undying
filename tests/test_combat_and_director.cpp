@@ -494,6 +494,7 @@ TEST_CASE("Server-validated Developer/QA cheats and guaranteed Witch encounters 
         REQUIRE(count_dead_enemies() == 0);
 
         // NaN throw_charge input is sanitized and never leaves an immortal NaN projectile
+        REQUIRE(room.apply_cheat(1, {CheatAction::ToggleGodMode, "", 0}, err));
         room.submit_input(1, {10, std::numeric_limits<float>::quiet_NaN(), 0.0f, InputFlags::kThrowRelease,
                               std::numeric_limits<float>::quiet_NaN()});
         for (int i = 0; i < 180; ++i) {

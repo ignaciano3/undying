@@ -11,9 +11,14 @@
 
 namespace undying::net {
 
-inline constexpr std::uint16_t kProtocolVersion = 5;
+inline constexpr std::uint16_t kProtocolVersion = 6;
 inline constexpr std::uint8_t kChannelReliable = 0;
 inline constexpr std::uint8_t kChannelUnreliable = 1;
+inline constexpr std::uint32_t kBotPlayerIdBase = 0x40000000u;
+
+constexpr bool is_bot_player_id(std::uint32_t id) noexcept {
+    return id >= kBotPlayerIdBase;
+}
 
 enum class MsgType : std::uint8_t {
     HelloReq = 1,
@@ -33,6 +38,8 @@ enum class MsgType : std::uint8_t {
     LeaderboardsMsg = 15,
     MatchResultMsg = 16,
     CheatCmdReq = 17,
+    LobbyBotReq = 18,
+    PauseReq = 19,
 };
 
 enum class GameMode : std::uint8_t {
@@ -234,6 +241,17 @@ struct LobbyPlayerInfo {
     std::string name;
     std::string soldier_id;
     bool ready = false;
+    bool is_bot = false;
+};
+
+struct LobbyBotReq {
+    bool add = true;
+    std::string soldier_id;
+    std::uint32_t bot_player_id = 0;
+};
+
+struct PauseReq {
+    bool paused = false;
 };
 
 struct LobbyStateMsg {
@@ -327,6 +345,8 @@ struct WorldSnapshotMsg {
     float extraction_x = 0.0f;
     bool match_over = false;
     bool victory = false;
+    bool paused = false;
+    std::uint32_t paused_by_player_id = 0;
     std::vector<NetEntityState> entities;
     std::vector<NetProjectileState> projectiles;
     std::vector<NetHazardZone> hazards;
@@ -503,5 +523,11 @@ std::optional<MatchResultMsg> decode_match_result(const std::uint8_t* data, std:
 
 std::vector<std::uint8_t> encode_cheat_cmd_req(const CheatCmdReq& msg);
 std::optional<CheatCmdReq> decode_cheat_cmd_req(const std::uint8_t* data, std::size_t size);
+
+std::vector<std::uint8_t> encode_lobby_bot_req(const LobbyBotReq& msg);
+std::optional<LobbyBotReq> decode_lobby_bot_req(const std::uint8_t* data, std::size_t size);
+
+std::vector<std::uint8_t> encode_pause_req(const PauseReq& msg);
+std::optional<PauseReq> decode_pause_req(const std::uint8_t* data, std::size_t size);
 
 } // namespace undying::net

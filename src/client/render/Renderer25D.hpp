@@ -105,6 +105,15 @@ struct DebugBoxCmd {
     SDL_Color color{80, 255, 120, 200};
 };
 
+struct HealthBarDrawCmd {
+    Vec3 world_pos{};
+    float height = 96.0f;
+    float fraction = 1.0f;
+    float temp_fraction = 0.0f;
+    bool downed = false;
+    float revive_fraction = 0.0f;
+};
+
 struct AmbientParticle {
     float x = 0.0f;
     float y = 0.0f;
@@ -152,6 +161,7 @@ public:
     void submit_pickup(const PickupDrawCmd& cmd);
     void submit_beacon(const BeaconDrawCmd& cmd);
     void submit_debug_box(const DebugBoxCmd& cmd);
+    void submit_health_bar(const HealthBarDrawCmd& cmd);
     void end_frame();
 
 private:
@@ -182,6 +192,7 @@ private:
     void draw_particles(bool foreground, const ViewportTransform& vp) const;
     void draw_foreground_occluders(const ViewportTransform& vp) const;
     void draw_debug(const ViewportTransform& vp) const;
+    void draw_health_bars(const ViewportTransform& vp) const;
 
     SDL_Renderer* renderer_ = nullptr;
     TextureCache& cache_;
@@ -206,6 +217,7 @@ private:
     std::vector<PickupDrawCmd> pickups_;
     std::vector<BeaconDrawCmd> beacons_;
     std::vector<DebugBoxCmd> debug_boxes_;
+    std::vector<HealthBarDrawCmd> health_bars_;
     std::vector<AmbientParticle> particles_;
 };
 

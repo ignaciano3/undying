@@ -135,7 +135,7 @@ std::optional<MsgType> peek_message_type(const std::uint8_t* data, std::size_t s
     }
     const auto raw = data[0];
     if (raw < static_cast<std::uint8_t>(MsgType::HelloReq) ||
-        raw > static_cast<std::uint8_t>(MsgType::MatchResultMsg)) {
+        raw > static_cast<std::uint8_t>(MsgType::PauseReq)) {
         return std::nullopt;
     }
     return static_cast<MsgType>(raw);
@@ -298,6 +298,7 @@ std::vector<std::uint8_t> encode_lobby_state(const LobbyStateMsg& msg) {
         w.write_string(p.name);
         w.write_string(p.soldier_id);
         w.write_bool(p.ready);
+        w.write_bool(p.is_bot);
     }
     return w.take();
 }
@@ -315,7 +316,7 @@ std::optional<LobbyStateMsg> decode_lobby_state(const std::uint8_t* data, std::s
     for (std::uint8_t i = 0; i < count; ++i) {
         LobbyPlayerInfo p;
         if (!r.read_u32(p.player_id) || !r.read_string(p.name, 64) || !r.read_string(p.soldier_id, 64) ||
-            !r.read_bool(p.ready)) {
+            !r.read_bool(p.ready) || !r.read_bool(p.is_bot)) {
             return std::nullopt;
         }
         msg.players.push_back(std::move(p));
@@ -380,6 +381,8 @@ std::vector<std::uint8_t> encode_world_snapshot(const WorldSnapshotMsg& msg) {
     const std::uint8_t match_bits =
         (msg.match_over ? 1U : 0U) | (msg.victory ? 2U : 0U) | (msg.extraction_active ? 4U : 0U);
     w.write_u8(match_bits);
+    w.write_bool(msg.paused);
+    w.write_u32(msg.paused_by_player_id);
 
     w.write_u16(static_cast<std::uint16_t>(msg.entities.size()));
     for (const auto& e : msg.entities) {
@@ -453,6 +456,7 @@ std::optional<WorldSnapshotMsg> decode_world_snapshot(const std::uint8_t* data, 
         !r.read_u32(msg.bullets_fired) || !read_enum(r, msg.director_phase, DirectorPhase::Relax) ||
         !r.read_u16(msg.wave_number) || !r.read_u16(msg.remaining_enemies) || !r.read_f32(msg.campaign_progress) ||
         !r.read_f32(msg.extraction_timer) || !r.read_f32(msg.extraction_x) || !r.read_u8(match_bits) ||
+        !r.read_bool(msg.paused) || !r.read_u32(msg.paused_by_player_id) ||
         !r.read_u16(ent_count) || ent_count > 1024) {
         return std::nullopt;
     }
@@ -670,6 +674,41 @@ std::optional<CheatCmdReq> decode_cheat_cmd_req(const std::uint8_t* data, std::s
     CheatCmdReq msg;
     if (!consume_header(r, MsgType::CheatCmdReq) || !read_enum(r, msg.action, CheatAction::TriggerExtraction) ||
         !r.read_string(msg.target_id, 64) || !r.read_u32(msg.param)) {
+        return std::nullopt;
+    }
+    return msg;
+}
+
+std::vector<std::uint8_t> encode_lobby_bot_req(const LobbyBotReq& msg) {
+    ByteWriter w;
+    w.write_u8(static_cast<std::uint8_t>(MsgType::LobbyBotReq));
+    w.write_bool(msg.add);
+    w.write_string(msg.soldier_id);
+    w.write_u32(msg.bot_player_id);
+    return w.take();
+}
+
+std::optional<LobbyBotReq> decode_lobby_bot_req(const std::uint8_t* data, std::size_t size) {
+    ByteReader r(data, size);
+    LobbyBotReq msg;
+    if (!consume_header(r, MsgType::LobbyBotReq) || !r.read_bool(msg.add) || !r.read_string(msg.soldier_id, 64) ||
+        !r.read_u32(msg.bot_player_id)) {
+        return std::nullopt;
+    }
+    return msg;
+}
+
+std::vector<std::uint8_t> encode_pause_req(const PauseReq& msg) {
+    ByteWriter w;
+    w.write_u8(static_cast<std::uint8_t>(MsgType::PauseReq));
+    w.write_bool(msg.paused);
+    return w.take();
+}
+
+std::optional<PauseReq> decode_pause_req(const std::uint8_t* data, std::size_t size) {
+    ByteReader r(data, size);
+    PauseReq msg;
+    if (!consume_header(r, MsgType::PauseReq) || !r.read_bool(msg.paused)) {
         return std::nullopt;
     }
     return msg;

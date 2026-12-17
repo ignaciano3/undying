@@ -67,16 +67,43 @@ TEST_CASE("Protocol encodes and decodes all control & lobby messages cleanly", "
         REQUIRE(jd->soldier_id == "p90");
 
         LobbyStateMsg lobby{1001, GameMode::ClearTheZone, "war_street_arena", 1234, 7, true, {}};
-        lobby.players.push_back({7, "Alice", "idf", true});
-        lobby.players.push_back({8, "Bob", "p90", false});
+        lobby.players.push_back({7, "Alice", "idf", true, false});
+        lobby.players.push_back({8, "Bob", "p90", false, false});
+        lobby.players.push_back({kBotPlayerIdBase, "AI Scout", "scout", true, true});
         const auto sb = encode_lobby_state(lobby);
         const auto sd = decode_lobby_state(sb.data(), sb.size());
         REQUIRE(sd.has_value());
         REQUIRE(sd->match_id == 1001);
         REQUIRE(sd->started);
-        REQUIRE(sd->players.size() == 2);
+        REQUIRE(sd->players.size() == 3);
         REQUIRE(sd->players[0].name == "Alice");
+        REQUIRE_FALSE(sd->players[0].is_bot);
         REQUIRE(sd->players[1].soldier_id == "p90");
+        REQUIRE(sd->players[2].is_bot);
+        REQUIRE(is_bot_player_id(sd->players[2].player_id));
+
+        const LobbyBotReq bot_add{true, "scout", 0};
+        const auto bab = encode_lobby_bot_req(bot_add);
+        REQUIRE(peek_message_type(bab.data(), bab.size()) == MsgType::LobbyBotReq);
+        const auto bad = decode_lobby_bot_req(bab.data(), bab.size());
+        REQUIRE(bad.has_value());
+        REQUIRE(bad->add);
+        REQUIRE(bad->soldier_id == "scout");
+        REQUIRE(bad->bot_player_id == 0);
+
+        const LobbyBotReq bot_rem{false, "", kBotPlayerIdBase + 2};
+        const auto brb = encode_lobby_bot_req(bot_rem);
+        const auto brd = decode_lobby_bot_req(brb.data(), brb.size());
+        REQUIRE(brd.has_value());
+        REQUIRE_FALSE(brd->add);
+        REQUIRE(brd->bot_player_id == kBotPlayerIdBase + 2);
+
+        const PauseReq preq{true};
+        const auto pb = encode_pause_req(preq);
+        REQUIRE(peek_message_type(pb.data(), pb.size()) == MsgType::PauseReq);
+        const auto pd = decode_pause_req(pb.data(), pb.size());
+        REQUIRE(pd.has_value());
+        REQUIRE(pd->paused);
     }
 }
 
@@ -97,6 +124,8 @@ TEST_CASE("Protocol encodes and decodes inputs, snapshots, and combat events", "
     snap.elapsed_sec = 2.0f;
     snap.kills = 3;
     snap.bullets_fired = 60;
+    snap.paused = true;
+    snap.paused_by_player_id = 7;
     NetEntityState e1{};
     e1.entity_id = 1;
     e1.owner_player_id = 7;
@@ -138,6 +167,8 @@ TEST_CASE("Protocol encodes and decodes inputs, snapshots, and combat events", "
     REQUIRE(sd.has_value());
     REQUIRE(sd->server_tick == 120);
     REQUIRE(sd->kills == 3);
+    REQUIRE(sd->paused);
+    REQUIRE(sd->paused_by_player_id == 7);
     REQUIRE(sd->entities.size() == 2);
     REQUIRE(sd->entities[0].facing_right);
     REQUIRE(sd->entities[0].mag_ammo == 45);

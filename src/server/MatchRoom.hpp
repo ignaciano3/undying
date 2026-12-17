@@ -21,6 +21,9 @@ namespace undying::server {
 /// flow, and ground hazard zones.
 class MatchRoom {
 public:
+    static constexpr float kInitialPickupDelaySec = 20.0f;
+    static constexpr float kPickupStaggerSec = 6.0f;
+
     MatchRoom(std::uint32_t match_id, net::GameMode mode, const MapDef& map, std::uint32_t seed,
               const ContentRegistry& registry);
 
@@ -32,6 +35,7 @@ public:
     bool started() const noexcept { return started_; }
     bool match_over() const noexcept { return match_over_; }
     bool victory() const noexcept { return victory_; }
+    bool paused() const noexcept { return paused_; }
     bool cheats_used() const noexcept { return cheats_used_; }
     bool god_mode_active() const noexcept { return cheat_god_mode_; }
     bool infinite_ammo_active() const noexcept { return cheat_infinite_ammo_; }
@@ -41,13 +45,16 @@ public:
     std::uint32_t kills() const noexcept { return kills_; }
     std::uint32_t bullets_fired() const noexcept { return bullets_fired_; }
     std::string squad_names_csv() const;
-    bool empty() const noexcept { return lobby_players_.empty(); }
+    bool empty() const noexcept;
     std::size_t player_count() const noexcept { return lobby_players_.size(); }
 
     bool add_player(std::uint32_t player_id, std::string name, std::string soldier_id, std::string& error_out);
+    bool add_bot(std::uint32_t requester_id, std::string soldier_id, std::string& error_out);
+    bool remove_bot(std::uint32_t requester_id, std::uint32_t bot_player_id, std::string& error_out);
     void remove_player(std::uint32_t player_id);
     bool update_player(std::uint32_t player_id, const net::LobbyUpdateReq& req, std::string& error_out);
     bool start_match(std::string& error_out);
+    bool set_paused(std::uint32_t player_id, bool paused, std::string& error_out);
 
     void submit_input(std::uint32_t player_id, const net::ClientInputMsg& input);
     bool apply_cheat(std::uint32_t player_id, const net::CheatCmdReq& cmd, std::string& error_out);
@@ -103,6 +110,7 @@ private:
         // Downed / revive / pin / status state
         bool downed = false;
         bool alive = true;
+        bool is_bot = false;
         int downs_count = 0;
         float bleedout_timer = 0.0f;
         float revive_progress = 0.0f;
@@ -130,6 +138,11 @@ private:
         float speed_mult = 1.0f;
         float damage_mult = 1.0f;
         float patrol_origin_x = 0.0f;
+        float bot_think_timer = 0.0f;
+        std::uint32_t bot_target_id = 0;
+        float nav_detour_y = 0.0f;
+        float nav_detour_timer = 0.0f;
+        float nav_stuck_timer = 0.0f;
 
         FootprintBox footprint() const noexcept { return FootprintBox{pos, half_w, half_d, height}; }
     };
@@ -164,6 +177,13 @@ private:
         float y = 0.0f;
     };
 
+    struct PendingPickup {
+        net::NetPickupKind kind = net::NetPickupKind::AmmoCrate;
+        float x = 0.0f;
+        float y = 0.0f;
+        float spawn_at_sec = 0.0f;
+    };
+
     struct PendingInput {
         net::ClientInputMsg latest{};
         std::uint16_t latched_edges = 0;
@@ -171,9 +191,13 @@ private:
         bool has_input = false;
     };
 
+    const ObstaclePlacement* find_blocking_obstacle(const FootprintBox& box) const noexcept;
     bool collides_any_obstacle(const FootprintBox& box) const noexcept;
     Vec3 find_clear_spawn(Vec3 desired, float half_w, float half_d, float height) const noexcept;
     void move_actor_with_collisions(SimActor& actor, float dx, float dy, bool ignore_entities = false);
+    void compute_ai_steering(SimActor& actor, float dx_target, float dy_target, float speed, float dt,
+                             float depth_ratio, float& out_mx, float& out_my) const noexcept;
+    void apply_soft_separation(float dt);
 
     const WeaponDef* active_weapon_for(const SimActor& soldier) const noexcept;
     SimActor* find_actor_by_id(std::uint32_t entity_id) noexcept;
@@ -200,6 +224,8 @@ private:
     void spawn_survival_supply_drop();
     void update_campaign_extraction(float dt);
 
+    void apply_soldier_motion(SimActor& actor, float mx, float my, bool sprinting, float dt, float depth_ratio);
+    void update_bot_ai(SimActor& bot, float dt, float depth_ratio);
     void update_enemy_ai(SimActor& enemy, float dt);
     void update_hazards(float dt);
     void cleanup_expired_corpses(float dt);
@@ -215,9 +241,12 @@ private:
     std::unique_ptr<AIDirector> director_;
 
     std::uint32_t host_player_id_ = 0;
+    std::uint32_t next_bot_seq_ = 0;
     bool started_ = false;
     bool match_over_ = false;
     bool victory_ = false;
+    bool paused_ = false;
+    std::uint32_t paused_by_ = 0;
     bool result_dispatched_ = false;
     bool cheat_god_mode_ = false;
     bool cheat_infinite_ammo_ = false;
@@ -244,6 +273,7 @@ private:
     std::vector<SimProjectile> projectiles_;
     std::vector<SimHazardZone> hazards_;
     std::vector<SimPickup> pickups_;
+    std::vector<PendingPickup> pending_pickups_;
     std::vector<net::CombatEventMsg> pending_events_;
     std::vector<SpawnRequest> deferred_spawns_;
 };

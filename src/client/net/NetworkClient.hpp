@@ -41,6 +41,9 @@ public:
     void join_match(std::uint32_t match_id, std::string_view soldier_id);
     void leave_match();
     void update_lobby(std::string_view soldier_id, bool ready, bool request_start);
+    void add_bot(std::string_view soldier_id);
+    void remove_bot(std::uint32_t bot_player_id);
+    void set_paused(bool paused);
     void send_input(const net::ClientInputMsg& input);
     void send_cheat(const net::CheatCmdReq& cmd);
 

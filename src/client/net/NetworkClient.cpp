@@ -107,6 +107,21 @@ void NetworkClient::update_lobby(std::string_view soldier_id, bool ready, bool r
     send_packet(net::encode_lobby_update_req({std::string(soldier_id), ready, request_start}), true);
 }
 
+void NetworkClient::add_bot(std::string_view soldier_id) {
+    if (!is_connected()) return;
+    send_packet(net::encode_lobby_bot_req({true, std::string(soldier_id), 0}), true);
+}
+
+void NetworkClient::remove_bot(std::uint32_t bot_player_id) {
+    if (!is_connected()) return;
+    send_packet(net::encode_lobby_bot_req({false, "", bot_player_id}), true);
+}
+
+void NetworkClient::set_paused(bool paused) {
+    if (!is_connected()) return;
+    send_packet(net::encode_pause_req({paused}), true);
+}
+
 void NetworkClient::send_input(const net::ClientInputMsg& input) {
     if (!is_connected()) return;
     send_packet(net::encode_client_input(input), false);

@@ -32,6 +32,11 @@ std::string MatchRoom::squad_names_csv() const {
     return out.empty() ? "Solo" : out;
 }
 
+bool MatchRoom::empty() const noexcept {
+    return std::none_of(lobby_players_.begin(), lobby_players_.end(),
+                        [](const auto& p) { return !p.is_bot; });
+}
+
 bool MatchRoom::add_player(std::uint32_t player_id, std::string name, std::string soldier_id, std::string& error_out) {
     if (started_) {
         error_out = "Match has already started.";
@@ -59,8 +64,59 @@ bool MatchRoom::add_player(std::uint32_t player_id, std::string name, std::strin
         host_player_id_ = player_id;
     }
 
-    lobby_players_.push_back({player_id, std::move(name), std::move(soldier_id), false});
+    lobby_players_.push_back({player_id, std::move(name), std::move(soldier_id), false, false});
     inputs_[player_id] = PendingInput{};
+    return true;
+}
+
+bool MatchRoom::add_bot(std::uint32_t requester_id, std::string soldier_id, std::string& error_out) {
+    if (started_) {
+        error_out = "Cannot add AI teammates after the match has started.";
+        return false;
+    }
+    if (requester_id != host_player_id_) {
+        error_out = "Only the match host can add AI teammates.";
+        return false;
+    }
+    if (lobby_players_.size() >= kMaxPlayersPerMatch) {
+        error_out = "Match is full (max 4 players).";
+        return false;
+    }
+    const SoldierDef* sdef = registry_.find_soldier(soldier_id);
+    if (!sdef) {
+        error_out = "Unknown soldier class: " + soldier_id;
+        return false;
+    }
+
+    const std::uint32_t bot_id = net::kBotPlayerIdBase + next_bot_seq_++;
+    const std::string base_name = "AI " + sdef->display_name;
+    std::string bot_name = base_name;
+    int suffix = 2;
+    while (std::any_of(lobby_players_.begin(), lobby_players_.end(),
+                       [&](const auto& p) { return p.name == bot_name; })) {
+        bot_name = base_name + " " + std::to_string(suffix++);
+    }
+
+    lobby_players_.push_back({bot_id, std::move(bot_name), std::move(soldier_id), true, true});
+    return true;
+}
+
+bool MatchRoom::remove_bot(std::uint32_t requester_id, std::uint32_t bot_player_id, std::string& error_out) {
+    if (started_) {
+        error_out = "Cannot remove AI teammates after the match has started.";
+        return false;
+    }
+    if (requester_id != host_player_id_) {
+        error_out = "Only the match host can remove AI teammates.";
+        return false;
+    }
+    auto it = std::find_if(lobby_players_.begin(), lobby_players_.end(),
+                           [bot_player_id](const auto& p) { return p.player_id == bot_player_id && p.is_bot; });
+    if (it == lobby_players_.end()) {
+        error_out = "AI teammate not found.";
+        return false;
+    }
+    lobby_players_.erase(it);
     return true;
 }
 
@@ -74,8 +130,29 @@ void MatchRoom::remove_player(std::uint32_t player_id) {
     inputs_.erase(player_id);
     std::erase_if(actors_, [player_id](const auto& a) { return a.owner_player_id == player_id; });
 
-    if (host_player_id_ == player_id) {
-        host_player_id_ = lobby_players_.empty() ? 0 : lobby_players_.front().player_id;
+    if (paused_by_ == player_id) {
+        paused_ = false;
+        paused_by_ = 0;
+        for (auto& [_, inp] : inputs_) {
+            inp.latched_edges = 0;
+            inp.latched_throw_charge = 0.0f;
+            inp.latest.flags = 0;
+            inp.latest.move_x = 0.0f;
+            inp.latest.move_y = 0.0f;
+        }
+    }
+
+    if (empty()) {
+        host_player_id_ = 0;
+        lobby_players_.clear();
+        actors_.clear();
+    } else if (host_player_id_ == player_id) {
+        for (const auto& p : lobby_players_) {
+            if (!p.is_bot) {
+                host_player_id_ = p.player_id;
+                break;
+            }
+        }
     }
 }
 
@@ -126,6 +203,8 @@ bool MatchRoom::start_match(std::string& error_out) {
     started_ = true;
     match_over_ = false;
     victory_ = false;
+    paused_ = false;
+    paused_by_ = 0;
     result_dispatched_ = false;
     cheat_god_mode_ = false;
     cheat_infinite_ammo_ = false;
@@ -138,6 +217,7 @@ bool MatchRoom::start_match(std::string& error_out) {
     projectiles_.clear();
     hazards_.clear();
     pickups_.clear();
+    pending_pickups_.clear();
     pending_events_.clear();
     deferred_spawns_.clear();
     campaign_loot_anchors_.clear();
@@ -162,15 +242,48 @@ bool MatchRoom::start_match(std::string& error_out) {
     return true;
 }
 
-bool MatchRoom::collides_any_obstacle(const FootprintBox& box) const noexcept {
+bool MatchRoom::set_paused(std::uint32_t player_id, bool paused, std::string& error_out) {
+    if (!started_ || match_over_) {
+        error_out = "Match can only be paused while in progress.";
+        return false;
+    }
+    const bool is_human = std::any_of(lobby_players_.begin(), lobby_players_.end(),
+                                      [player_id](const auto& p) { return !p.is_bot && p.player_id == player_id; });
+    if (!is_human) {
+        error_out = "Only human players in this match can pause or resume.";
+        return false;
+    }
+
+    if (paused) {
+        paused_ = true;
+        paused_by_ = player_id;
+    } else {
+        paused_ = false;
+        paused_by_ = 0;
+        for (auto& [_, inp] : inputs_) {
+            inp.latched_edges = 0;
+            inp.latched_throw_charge = 0.0f;
+            inp.latest.flags = 0;
+            inp.latest.move_x = 0.0f;
+            inp.latest.move_y = 0.0f;
+        }
+    }
+    return true;
+}
+
+const ObstaclePlacement* MatchRoom::find_blocking_obstacle(const FootprintBox& box) const noexcept {
     for (const auto& obs : active_map_.obstacles) {
         const FootprintBox obs_box{
             Vec3{obs.x, obs.y, 0.0f}, obs.half_w, obs.half_d, obs.blocks_bullets ? 72.0f : 12.0f};
         if (box.collides_with(obs_box)) {
-            return true;
+            return &obs;
         }
     }
-    return false;
+    return nullptr;
+}
+
+bool MatchRoom::collides_any_obstacle(const FootprintBox& box) const noexcept {
+    return find_blocking_obstacle(box) != nullptr;
 }
 
 Vec3 MatchRoom::find_clear_spawn(Vec3 desired, float half_w, float half_d, float height) const noexcept {
@@ -291,6 +404,7 @@ void MatchRoom::spawn_initial_entities() {
         SimActor actor;
         actor.entity_id = next_entity_id_++;
         actor.owner_player_id = lp.player_id;
+        actor.is_bot = lp.is_bot;
         actor.kind = net::NetEntityKind::Soldier;
         actor.content_id = sdef->runtime_id;
         actor.def_id = sdef->id;
@@ -344,6 +458,13 @@ void MatchRoom::spawn_initial_entities() {
     const float first_enemy_x = 1050.0f;
     const float usable_span = std::max(600.0f, active_map_.width - first_enemy_x - 220.0f);
 
+    struct InitialPickup {
+        net::NetPickupKind kind;
+        float x;
+        float y;
+    };
+    std::vector<InitialPickup> initial_pickups;
+
     if (mode_ == net::GameMode::Survival) {
         const std::size_t initial_commons = 5 + lobby_players_.size() * 2;
         for (std::size_t i = 0; i < initial_commons; ++i) {
@@ -352,10 +473,10 @@ void MatchRoom::spawn_initial_entities() {
                             (road_span - 28.0f) * (static_cast<float>(((i + seed_) * 37) % 100) / 100.0f);
             spawn_enemy_at(commons[i % commons.size()]->id, {x, y, 0.0f}, false, false);
         }
-        // Starter arena supplies down the street
-        spawn_pickup(net::NetPickupKind::AmmoCrate, 920.0f, road_mid - 25.0f);
-        spawn_pickup(net::NetPickupKind::Medkit, 1650.0f, road_mid + 25.0f);
-        spawn_pickup(net::NetPickupKind::GrenadePack, 2350.0f, road_mid);
+        // Starter arena supplies down the street (delayed so match starts empty of free pickups)
+        initial_pickups.push_back({net::NetPickupKind::AmmoCrate, 920.0f, road_mid - 25.0f});
+        initial_pickups.push_back({net::NetPickupKind::Medkit, 1650.0f, road_mid + 25.0f});
+        initial_pickups.push_back({net::NetPickupKind::GrenadePack, 2350.0f, road_mid});
     } else {
         const std::size_t total_enemies = (mode_ == net::GameMode::Campaign ? 34 : 30) + lobby_players_.size() * 6;
         const EnemyDef* witch_def = nullptr;
@@ -396,23 +517,31 @@ void MatchRoom::spawn_initial_entities() {
 
         if (mode_ == net::GameMode::Campaign) {
             // Safe Room starting supplies + deterministic chunk loot anchors
-            spawn_pickup(net::NetPickupKind::Medkit, 460.0f, road_mid - 20.0f);
-            spawn_pickup(net::NetPickupKind::AmmoCrate, 540.0f, road_mid + 20.0f);
+            initial_pickups.push_back({net::NetPickupKind::Medkit, 460.0f, road_mid - 20.0f});
+            initial_pickups.push_back({net::NetPickupKind::AmmoCrate, 540.0f, road_mid + 20.0f});
             const net::NetPickupKind cycle[] = {net::NetPickupKind::AmmoCrate, net::NetPickupKind::PainPills,
                                                 net::NetPickupKind::GrenadePack, net::NetPickupKind::Medkit};
             for (std::size_t i = 0; i < campaign_loot_anchors_.size(); ++i) {
                 const auto& pt = campaign_loot_anchors_[i];
                 if (pt.x > 650.0f) {
-                    spawn_pickup(cycle[i % 4], pt.x, pt.y);
+                    initial_pickups.push_back({cycle[i % 4], pt.x, pt.y});
                 }
             }
         } else {
-            spawn_pickup(net::NetPickupKind::AmmoCrate, 1150.0f, road_mid);
-            spawn_pickup(net::NetPickupKind::GrenadePack, 1950.0f, road_mid + 18.0f);
-            spawn_pickup(net::NetPickupKind::PainPills, 2750.0f, road_mid - 20.0f);
-            spawn_pickup(net::NetPickupKind::AmmoCrate, 3550.0f, road_mid + 15.0f);
-            spawn_pickup(net::NetPickupKind::Medkit, 4300.0f, road_mid - 15.0f);
+            initial_pickups.push_back({net::NetPickupKind::AmmoCrate, 1150.0f, road_mid});
+            initial_pickups.push_back({net::NetPickupKind::GrenadePack, 1950.0f, road_mid + 18.0f});
+            initial_pickups.push_back({net::NetPickupKind::PainPills, 2750.0f, road_mid - 20.0f});
+            initial_pickups.push_back({net::NetPickupKind::AmmoCrate, 3550.0f, road_mid + 15.0f});
+            initial_pickups.push_back({net::NetPickupKind::Medkit, 4300.0f, road_mid - 15.0f});
         }
+    }
+
+    std::sort(initial_pickups.begin(), initial_pickups.end(),
+              [](const InitialPickup& a, const InitialPickup& b) { return a.x < b.x; });
+    for (std::size_t idx = 0; idx < initial_pickups.size(); ++idx) {
+        const auto& pk = initial_pickups[idx];
+        pending_pickups_.push_back(
+            {pk.kind, pk.x, pk.y, kInitialPickupDelaySec + static_cast<float>(idx) * kPickupStaggerSec});
     }
 }
 
@@ -478,6 +607,7 @@ DirectorTelemetry MatchRoom::collect_telemetry() const noexcept {
 }
 
 void MatchRoom::submit_input(std::uint32_t player_id, const net::ClientInputMsg& input) {
+    if (paused_) return;
     auto it = inputs_.find(player_id);
     if (it == inputs_.end()) return;
     if (it->second.has_input && input.input_seq < it->second.latest.input_seq) return;
@@ -790,6 +920,9 @@ void MatchRoom::move_actor_with_collisions(SimActor& actor, float dx, float dy, 
         for (const auto& other : actors_) {
             if (other.entity_id == actor.entity_id || !other.alive) continue;
             if (actor.pinned_by_entity_id == other.entity_id || actor.pinning_target_id == other.entity_id) continue;
+            // Same-faction actors use soft separation instead of hard blocking so hordes and
+            // bot squads don't gridlock each other in narrow lanes around obstacles.
+            if (actor.kind == other.kind) continue;
             if (box.collides_with(other.footprint())) return true;
         }
         return false;
@@ -810,6 +943,182 @@ void MatchRoom::move_actor_with_collisions(SimActor& actor, float dx, float dy, 
     next_y.y = std::clamp(next_y.y + dy, active_map_.road_y_min, active_map_.road_y_max);
     if (!blocked(next_y)) {
         actor.pos.y = next_y.y;
+    }
+}
+
+void MatchRoom::compute_ai_steering(SimActor& actor, float dx_target, float dy_target, float speed, float dt,
+                                    float depth_ratio, float& out_mx, float& out_my) const noexcept {
+    actor.nav_detour_timer = std::max(0.0f, actor.nav_detour_timer - dt);
+
+    float mx = (std::abs(dx_target) > 4.0f) ? (dx_target > 0.0f ? 1.0f : -1.0f) : 0.0f;
+    float my = (std::abs(dy_target) > 4.0f) ? (dy_target > 0.0f ? 1.0f : -1.0f) : 0.0f;
+
+    auto rel_x_to = [&](float target_x) -> float {
+        return active_map_.circular_wrap ? wrapped_delta_x(actor.pos.x, target_x, active_map_.width)
+                                         : (target_x - actor.pos.x);
+    };
+
+    // 1. Horizontal lookahead probe: find nearest obstacle blocking our X path
+    const ObstaclePlacement* blocking_obs = nullptr;
+    if (mx != 0.0f) {
+        const float lookahead_x = std::max(actor.half_w + 18.0f, speed * dt * 2.5f);
+        const float swept_min_x = (mx > 0.0f) ? -actor.half_w : (-actor.half_w - lookahead_x);
+        const float swept_max_x = (mx > 0.0f) ? (actor.half_w + lookahead_x) : actor.half_w;
+        float best_dist = 1e18f;
+
+        for (const auto& obs : active_map_.obstacles) {
+            const float obs_h = obs.blocks_bullets ? 72.0f : 12.0f;
+            if (actor.pos.z >= obs_h) continue;
+            const float rel_x = rel_x_to(obs.x);
+            if (rel_x * mx <= -obs.half_w) continue;
+            const bool overlap_x = (swept_min_x < rel_x + obs.half_w) && (swept_max_x > rel_x - obs.half_w);
+            const bool overlap_y =
+                (actor.pos.y - actor.half_d < obs.y + obs.half_d) && (actor.pos.y + actor.half_d > obs.y - obs.half_d);
+            if (overlap_x && overlap_y && std::abs(rel_x) < best_dist) {
+                best_dist = std::abs(rel_x);
+                blocking_obs = &obs;
+            }
+        }
+    }
+
+    if (blocking_obs) {
+        constexpr float kLaneMargin = 6.0f;
+        constexpr float kPassClearance = 4.0f;
+        const float raw_top = blocking_obs->y - blocking_obs->half_d - actor.half_d - kLaneMargin;
+        const float raw_bot = blocking_obs->y + blocking_obs->half_d + actor.half_d + kLaneMargin;
+        const float y_top = std::clamp(raw_top, active_map_.road_y_min, active_map_.road_y_max);
+        const float y_bot = std::clamp(raw_bot, active_map_.road_y_min, active_map_.road_y_max);
+
+        const bool top_ok =
+            (y_top <= blocking_obs->y - blocking_obs->half_d - actor.half_d - kPassClearance) &&
+            !collides_any_obstacle(FootprintBox{
+                Vec3{blocking_obs->x, y_top, actor.pos.z}, actor.half_w, actor.half_d + kPassClearance, actor.height});
+        const bool bot_ok =
+            (y_bot >= blocking_obs->y + blocking_obs->half_d + actor.half_d + kPassClearance) &&
+            !collides_any_obstacle(FootprintBox{
+                Vec3{blocking_obs->x, y_bot, actor.pos.z}, actor.half_w, actor.half_d + kPassClearance, actor.height});
+
+        float chosen_y = actor.pos.y;
+        const float target_y = actor.pos.y + dy_target;
+        if (top_ok && !bot_ok) {
+            chosen_y = y_top;
+        } else if (bot_ok && !top_ok) {
+            chosen_y = y_bot;
+        } else if (top_ok && bot_ok) {
+            if (actor.nav_detour_timer > 0.0f) {
+                // Keep hysteresis with current detour so we don't flip mid-bypass
+                chosen_y = (std::abs(y_top - actor.nav_detour_y) <= std::abs(y_bot - actor.nav_detour_y)) ? y_top : y_bot;
+            } else {
+                const float cost_top = std::abs(y_top - actor.pos.y) + 0.25f * std::abs(y_top - target_y);
+                const float cost_bot = std::abs(y_bot - actor.pos.y) + 0.25f * std::abs(y_bot - target_y);
+                chosen_y = (cost_top <= cost_bot) ? y_top : y_bot;
+            }
+        } else {
+            // Both lanes tight: bias toward whichever road edge gives more clearance
+            chosen_y = (std::abs(active_map_.road_y_min - blocking_obs->y) >=
+                        std::abs(active_map_.road_y_max - blocking_obs->y))
+                           ? active_map_.road_y_min
+                           : active_map_.road_y_max;
+        }
+
+        actor.nav_detour_y = chosen_y;
+        actor.nav_detour_timer = 0.45f;
+    } else if (actor.nav_detour_timer > 0.0f) {
+        // Release detour early once we've cleared every obstacle's X-span
+        bool alongside_obstacle = false;
+        for (const auto& obs : active_map_.obstacles) {
+            const float rel_x = rel_x_to(obs.x);
+            if (std::abs(rel_x) < obs.half_w + actor.half_w + 6.0f) {
+                alongside_obstacle = true;
+                break;
+            }
+        }
+        if (!alongside_obstacle) {
+            actor.nav_detour_timer = 0.0f;
+        }
+    }
+
+    // 2. Apply active horizontal detour
+    if (actor.nav_detour_timer > 0.0f) {
+        const float dy_detour = actor.nav_detour_y - actor.pos.y;
+        if (std::abs(dy_detour) > 1.5f || blocking_obs != nullptr) {
+            if (std::abs(dy_detour) > 1.5f) {
+                my = (dy_detour > 0.0f) ? 1.0f : -1.0f;
+            } else {
+                my = 0.0f;
+            }
+            if (mx != 0.0f) {
+                Vec3 probe_x = actor.pos;
+                probe_x.x += mx * std::max(6.0f, speed * dt);
+                if (active_map_.circular_wrap) {
+                    probe_x.x = wrap_x(probe_x.x, active_map_.width);
+                }
+                if (collides_any_obstacle(FootprintBox{probe_x, actor.half_w, actor.half_d, actor.height})) {
+                    // Dedicate full movement speed to sliding vertically clear of the obstacle face
+                    mx = 0.0f;
+                }
+            }
+        } else {
+            // Reached bypass lane: hold steady Y while gliding past the obstacle
+            my = 0.0f;
+        }
+    } else if (mx == 0.0f && my != 0.0f) {
+        // 3. Pure vertical movement (e.g. bot aligning in depth): strafe past blocking obstacle
+        Vec3 probe_y = actor.pos;
+        probe_y.y = std::clamp(probe_y.y + my * std::max(8.0f, speed * depth_ratio * dt), active_map_.road_y_min,
+                               active_map_.road_y_max);
+        if (const auto* vobs = find_blocking_obstacle(FootprintBox{probe_y, actor.half_w, actor.half_d, actor.height})) {
+            const float rel_x = rel_x_to(vobs->x);
+            mx = (rel_x >= 0.0f) ? -1.0f : 1.0f;
+            my = 0.0f;
+        }
+    }
+
+    out_mx = mx;
+    out_my = my;
+}
+
+void MatchRoom::apply_soft_separation(float dt) {
+    constexpr float kSepSpeedX = 75.0f;
+    constexpr float kSepSpeedY = 55.0f;
+
+    for (std::size_t i = 0; i < actors_.size(); ++i) {
+        auto& a = actors_[i];
+        if (!a.alive || a.downed || a.leaping || a.pinned_by_entity_id != 0 || a.pinning_target_id != 0) continue;
+        // Never nudge human players unexpectedly; only separate AI actors (enemies & bot soldiers)
+        if (a.kind == net::NetEntityKind::Soldier && !a.is_bot) continue;
+
+        float push_x = 0.0f;
+        float push_y = 0.0f;
+        for (std::size_t j = 0; j < actors_.size(); ++j) {
+            if (i == j) continue;
+            const auto& b = actors_[j];
+            if (!b.alive || b.kind != a.kind || b.leaping) continue;
+
+            const float dx = active_map_.circular_wrap ? wrapped_delta_x(b.pos.x, a.pos.x, active_map_.width)
+                                                       : (a.pos.x - b.pos.x);
+            const float dy = a.pos.y - b.pos.y;
+            const float min_x = a.half_w + b.half_w;
+            const float min_y = a.half_d + b.half_d;
+            const float ov_x = min_x - std::abs(dx);
+            const float ov_y = min_y - std::abs(dy);
+            if (ov_x > 2.0f && ov_y > 2.0f) {
+                const float sx = (dx != 0.0f) ? (dx > 0.0f ? 1.0f : -1.0f) : ((a.entity_id % 2 == 0) ? 1.0f : -1.0f);
+                const float sy = (dy != 0.0f) ? (dy > 0.0f ? 1.0f : -1.0f) : ((a.entity_id % 2 == 0) ? 1.0f : -1.0f);
+                if (ov_y <= ov_x) {
+                    push_y += sy;
+                } else {
+                    push_x += sx;
+                }
+            }
+        }
+
+        if (push_x != 0.0f || push_y != 0.0f) {
+            const float len = std::hypot(push_x, push_y);
+            const float nx = (len > 0.0f) ? (push_x / len) : 0.0f;
+            const float ny = (len > 0.0f) ? (push_y / len) : 0.0f;
+            move_actor_with_collisions(a, nx * kSepSpeedX * dt, ny * kSepSpeedY * dt, /*ignore_entities=*/true);
+        }
     }
 }
 
@@ -1322,11 +1631,15 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
         if (abs_dx <= edef->sight_radius) {
             enemy.alerted = true;
         } else {
-            // Calm street patrol
+            // Calm street patrol (reverse direction if blocked by an obstacle)
             const float offset = enemy.pos.x - enemy.patrol_origin_x;
             if (offset > 120.0f) enemy.facing_right = false;
             if (offset < -120.0f) enemy.facing_right = true;
+            const float before_x = enemy.pos.x;
             move_actor_with_collisions(enemy, (enemy.facing_right ? 1.0f : -1.0f) * walk_spd * 0.5f * dt, 0.0f);
+            if (std::abs(enemy.pos.x - before_x) < 0.05f) {
+                enemy.facing_right = !enemy.facing_right;
+            }
             enemy.anim = net::NetAnimState::Walk;
             return;
         }
@@ -1375,7 +1688,12 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
             enemy.charge_timer -= dt;
             enemy.guarding = false;
             const float dir = enemy.facing_right ? 1.0f : -1.0f;
+            const float before_x = enemy.pos.x;
             move_actor_with_collisions(enemy, dir * run_spd * 1.45f * dt, 0.0f);
+            if (std::abs(enemy.pos.x - before_x) < 0.05f) {
+                // Stop charging if we slammed into an obstacle so normal steering can route around it
+                enemy.charge_timer = 0.0f;
+            }
             enemy.anim = net::NetAnimState::Run;
             if (abs_dx <= edef->attack_range && depth_aligned && enemy.attack_cooldown <= 0.0f) {
                 enemy.attack_cooldown = 0.9f;
@@ -1456,19 +1774,16 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
         return;
     }
 
-    // Chase target along X & depth Y (with simple steering around obstacles/allies if blocked)
+    // Chase target along X & depth Y with clearance-aware obstacle steering
     const float move_spd = (enemy.guarding || stunned) ? walk_spd : run_spd;
-    const float desired_mx = (abs_dx > melee_reach * 0.65f) ? (dx >= 0.0f ? 1.0f : -1.0f) : 0.0f;
-    float desired_my = (abs_dy > 6.0f) ? (dy >= 0.0f ? 1.0f : -1.0f) : 0.0f;
+    const float chase_dx = (abs_dx > melee_reach * 0.65f) ? dx : 0.0f;
+    const float chase_dy = (abs_dy > 6.0f) ? dy : 0.0f;
+    float steer_mx = 0.0f;
+    float steer_my = 0.0f;
+    compute_ai_steering(enemy, chase_dx, chase_dy, move_spd, dt, depth_ratio, steer_mx, steer_my);
 
     const Vec3 before_pos = enemy.pos;
-    move_actor_with_collisions(enemy, desired_mx * move_spd * dt, desired_my * move_spd * depth_ratio * dt);
-
-    // If blocked horizontally while chasing, sidestep vertically to route around tires/craters/other zombies
-    if (desired_mx != 0.0f && std::abs(enemy.pos.x - before_pos.x) < 0.05f && std::abs(enemy.pos.y - before_pos.y) < 0.05f) {
-        const float steer_dir = (enemy.entity_id % 2 == 0) ? 1.0f : -1.0f;
-        move_actor_with_collisions(enemy, 0.0f, steer_dir * move_spd * depth_ratio * dt);
-    }
+    move_actor_with_collisions(enemy, steer_mx * move_spd * dt, steer_my * move_spd * depth_ratio * dt);
 
     const bool actually_moved =
         (std::abs(enemy.pos.x - before_pos.x) > 0.05f || std::abs(enemy.pos.y - before_pos.y) > 0.05f);
@@ -1590,17 +1905,19 @@ void MatchRoom::check_match_end() {
 
     int living_soldiers = 0;
     int upright_soldiers = 0;
+    int living_human_soldiers = 0;
     int living_enemies = 0;
     for (const auto& a : actors_) {
         if (a.kind == net::NetEntityKind::Soldier && a.alive) {
             ++living_soldiers;
             if (!a.downed) ++upright_soldiers;
+            if (!a.is_bot) ++living_human_soldiers;
         } else if (a.kind == net::NetEntityKind::Enemy && a.alive) {
             ++living_enemies;
         }
     }
 
-    if (living_soldiers == 0 || upright_soldiers == 0) {
+    if (living_soldiers == 0 || upright_soldiers == 0 || living_human_soldiers == 0) {
         match_over_ = true;
         victory_ = false;
         return;
@@ -1612,11 +1929,233 @@ void MatchRoom::check_match_end() {
     }
 }
 
+void MatchRoom::apply_soldier_motion(SimActor& actor, float mx, float my, bool sprinting, float dt,
+                                     float depth_ratio) {
+    mx = std::clamp(mx, -1.0f, 1.0f);
+    my = std::clamp(my, -1.0f, 1.0f);
+    const bool moving = (actor.pinned_by_entity_id == 0) && (std::abs(mx) > 0.05f || std::abs(my) > 0.05f);
+    if (moving) {
+        const float len = std::hypot(mx, my);
+        if (len > 1.0f) {
+            mx /= len;
+            my /= len;
+        }
+        if (mx > 0.05f) actor.facing_right = true;
+        if (mx < -0.05f) actor.facing_right = false;
+
+        const float base_spd = sprinting ? actor.stats.evaluate(StatId::SprintSpeed)
+                                         : actor.stats.evaluate(StatId::WalkSpeed);
+        const float speed = actor.downed ? (base_spd * 0.25f) : base_spd;
+        move_actor_with_collisions(actor, mx * speed * dt, my * speed * depth_ratio * dt);
+    }
+
+    if (actor.action_lock_timer <= 0.0f) {
+        if (actor.downed || actor.pinned_by_entity_id != 0) {
+            actor.anim = net::NetAnimState::Hurt;
+        } else {
+            actor.anim = moving ? (sprinting ? net::NetAnimState::Run : net::NetAnimState::Walk)
+                                : net::NetAnimState::Idle;
+        }
+    }
+}
+
+void MatchRoom::update_bot_ai(SimActor& bot, float dt, float depth_ratio) {
+    auto delta_x = [&](float from_x, float to_x) -> float {
+        return active_map_.circular_wrap ? wrapped_delta_x(from_x, to_x, active_map_.width) : (to_x - from_x);
+    };
+
+    // 1. Find leader: host's soldier if alive, else nearest alive human soldier
+    SimActor* leader = nullptr;
+    float best_leader_d2 = 1e18f;
+    for (auto& a : actors_) {
+        if (a.kind != net::NetEntityKind::Soldier || !a.alive || a.is_bot) continue;
+        if (a.owner_player_id == host_player_id_) {
+            leader = &a;
+            break;
+        }
+        const float dx = delta_x(bot.pos.x, a.pos.x);
+        const float dy = a.pos.y - bot.pos.y;
+        const float d2 = dx * dx + dy * dy;
+        if (d2 < best_leader_d2) {
+            best_leader_d2 = d2;
+            leader = &a;
+        }
+    }
+
+    if (!leader) {
+        apply_soldier_motion(bot, 0.0f, 0.0f, false, dt, depth_ratio);
+        return;
+    }
+
+    if (bot.pinned_by_entity_id != 0) {
+        if (bot.action_lock_timer <= 0.0f) {
+            bot.anim = net::NetAnimState::Hurt;
+        }
+        return;
+    }
+
+    // 2. Compute 0-based index among living bots for clean formation fan-out
+    int bot_index = 0;
+    for (const auto& a : actors_) {
+        if (&a == &bot) break;
+        if (a.kind == net::NetEntityKind::Soldier && a.is_bot && a.alive) {
+            ++bot_index;
+        }
+    }
+
+    const float facing_dir = leader->facing_right ? 1.0f : -1.0f;
+    float follow_x = leader->pos.x - facing_dir * (90.0f + 60.0f * static_cast<float>(bot_index));
+    if (active_map_.circular_wrap) {
+        follow_x = wrap_x(follow_x, active_map_.width);
+    } else {
+        follow_x = std::clamp(follow_x, 64.0f, std::max(64.0f, active_map_.width - 64.0f));
+    }
+    float follow_y =
+        std::clamp(leader->pos.y + ((bot_index % 2 == 0) ? -30.0f : 30.0f), active_map_.road_y_min, active_map_.road_y_max);
+    if (collides_any_obstacle(FootprintBox{Vec3{follow_x, follow_y, 0.0f}, bot.half_w, bot.half_d, bot.height})) {
+        const Vec3 clear_follow = find_clear_spawn(Vec3{follow_x, follow_y, 0.0f}, bot.half_w, bot.half_d, bot.height);
+        follow_x = clear_follow.x;
+        follow_y = clear_follow.y;
+    }
+
+    const float dx_leader = delta_x(bot.pos.x, leader->pos.x);
+    const float dy_leader = leader->pos.y - bot.pos.y;
+    const float dist_to_leader = std::hypot(dx_leader, dy_leader);
+
+    // 3. Threat detection (retarget ~every 0.25s or when target is missing/dead/out of range)
+    const WeaponDef* wdef = active_weapon_for(bot);
+    const float max_engage_x = wdef ? std::min(wdef->max_range, 520.0f) : 400.0f;
+
+    bot.bot_think_timer -= dt;
+    SimActor* target = (bot.bot_target_id != 0) ? find_actor_by_id(bot.bot_target_id) : nullptr;
+    if (target && (target->kind != net::NetEntityKind::Enemy || !target->alive ||
+                   std::abs(delta_x(bot.pos.x, target->pos.x)) > max_engage_x ||
+                   std::abs(target->pos.y - bot.pos.y) > 120.0f)) {
+        target = nullptr;
+        bot.bot_target_id = 0;
+    }
+
+    if (!target || bot.bot_think_timer <= 0.0f) {
+        bot.bot_think_timer = 0.25f;
+        SimActor* best = nullptr;
+        float best_dist_sq = 1e18f;
+        for (auto& e : actors_) {
+            if (e.kind != net::NetEntityKind::Enemy || !e.alive) continue;
+            const float edx = delta_x(bot.pos.x, e.pos.x);
+            const float edy = e.pos.y - bot.pos.y;
+            if (std::abs(edx) <= max_engage_x && std::abs(edy) <= 120.0f) {
+                const float d2 = edx * edx + edy * edy;
+                if (d2 < best_dist_sq) {
+                    best_dist_sq = d2;
+                    best = &e;
+                }
+            }
+        }
+        target = best;
+        bot.bot_target_id = target ? target->entity_id : 0;
+    }
+
+    // 4. Downed Last Stand: shoot aligned threat with sidearm, no movement
+    if (bot.downed) {
+        if (target) {
+            const float dx_enemy = delta_x(bot.pos.x, target->pos.x);
+            bot.facing_right = (dx_enemy >= 0.0f);
+            const bool aligned = bot.footprint().aligned_in_depth(target->footprint()) ||
+                                 bot.footprint().aligned_for_headshot(target->footprint());
+            if (aligned) {
+                handle_soldier_shoot(bot);
+            }
+        }
+        if (bot.action_lock_timer <= 0.0f) {
+            bot.anim = net::NetAnimState::Hurt;
+        }
+        return;
+    }
+
+    const float dx_follow = delta_x(bot.pos.x, follow_x);
+    const float dy_follow = follow_y - bot.pos.y;
+
+    const float walk_spd = bot.stats.evaluate(StatId::WalkSpeed);
+    const float sprint_spd = bot.stats.evaluate(StatId::SprintSpeed);
+
+    // 5. Rejoin leader if far behind (with obstacle steering + stuck failsafe)
+    if (dist_to_leader > 450.0f) {
+        float mx = 0.0f;
+        float my = 0.0f;
+        compute_ai_steering(bot, (std::abs(dx_follow) > 12.0f) ? dx_follow : 0.0f,
+                            (std::abs(dy_follow) > 12.0f) ? dy_follow : 0.0f, sprint_spd, dt, depth_ratio, mx, my);
+        const Vec3 before_pos = bot.pos;
+        apply_soldier_motion(bot, mx, my, true, dt, depth_ratio);
+        const float moved = std::hypot(delta_x(before_pos.x, bot.pos.x), bot.pos.y - before_pos.y);
+        if (moved < 0.5f) {
+            bot.nav_stuck_timer += dt;
+            if (bot.nav_stuck_timer >= 3.0f) {
+                bot.pos = find_clear_spawn(Vec3{follow_x, follow_y, 0.0f}, bot.half_w, bot.half_d, bot.height);
+                bot.nav_stuck_timer = 0.0f;
+                bot.nav_detour_timer = 0.0f;
+            }
+        } else {
+            bot.nav_stuck_timer = 0.0f;
+        }
+        return;
+    }
+
+    // 6. Engage nearby threat
+    if (target) {
+        bot.nav_stuck_timer = 0.0f;
+        const float dx_enemy = delta_x(bot.pos.x, target->pos.x);
+        const float dy_enemy = target->pos.y - bot.pos.y;
+        bot.facing_right = (dx_enemy >= 0.0f);
+
+        if (std::abs(dx_enemy) < 55.0f && bot.shove_cooldown <= 0.0f) {
+            handle_soldier_shove(bot);
+        }
+
+        const bool aligned = bot.footprint().aligned_in_depth(target->footprint()) ||
+                             bot.footprint().aligned_for_headshot(target->footprint());
+        if (aligned) {
+            handle_soldier_shoot(bot);
+            apply_soldier_motion(bot, 0.0f, 0.0f, false, dt, depth_ratio);
+        } else {
+            float mx = 0.0f;
+            float my = 0.0f;
+            compute_ai_steering(bot, 0.0f, dy_enemy, walk_spd, dt, depth_ratio, mx, my);
+            apply_soldier_motion(bot, mx, my, false, dt, depth_ratio);
+            bot.facing_right = (dx_enemy >= 0.0f);
+        }
+        return;
+    }
+
+    // 7. Maintain formation around follow point (with obstacle steering)
+    if (std::abs(dx_follow) > 40.0f || std::abs(dy_follow) > 20.0f) {
+        const bool sprint = (std::abs(dx_follow) > 300.0f);
+        float mx = 0.0f;
+        float my = 0.0f;
+        compute_ai_steering(bot, (std::abs(dx_follow) > 40.0f) ? dx_follow : 0.0f,
+                            (std::abs(dy_follow) > 20.0f) ? dy_follow : 0.0f, sprint ? sprint_spd : walk_spd, dt,
+                            depth_ratio, mx, my);
+        const Vec3 before_pos = bot.pos;
+        apply_soldier_motion(bot, mx, my, sprint, dt, depth_ratio);
+        const float moved = std::hypot(delta_x(before_pos.x, bot.pos.x), bot.pos.y - before_pos.y);
+        bot.nav_stuck_timer = (moved < 0.5f) ? (bot.nav_stuck_timer + dt) : 0.0f;
+    } else {
+        bot.nav_stuck_timer = 0.0f;
+        apply_soldier_motion(bot, 0.0f, 0.0f, false, dt, depth_ratio);
+    }
+}
+
 void MatchRoom::tick(float dt) {
-    if (!started_ || match_over_) return;
+    if (!started_ || match_over_ || paused_) return;
 
     ++server_tick_;
     elapsed_sec_ += dt;
+
+    for (const auto& pk : pending_pickups_) {
+        if (pk.spawn_at_sec <= elapsed_sec_) {
+            spawn_pickup(pk.kind, pk.x, pk.y);
+        }
+    }
+    std::erase_if(pending_pickups_, [this](const PendingPickup& pk) { return pk.spawn_at_sec <= elapsed_sec_; });
 
     for (auto& a : actors_) {
         a.being_revived_this_tick = false;
@@ -1666,6 +2205,11 @@ void MatchRoom::tick(float dt) {
                 }
             }
 
+            if (actor.is_bot) {
+                update_bot_ai(actor, dt, depth_ratio);
+                continue;
+            }
+
             auto inp_it = inputs_.find(actor.owner_player_id);
             if (inp_it == inputs_.end()) continue;
 
@@ -1688,37 +2232,14 @@ void MatchRoom::tick(float dt) {
             if (interacting) handle_soldier_interact(actor, dt);
             if (shooting && !sprinting) handle_soldier_shoot(actor);
 
-            // Movement (blocked while pinned; slow crawl while downed)
-            float mx = std::clamp(inp.move_x, -1.0f, 1.0f);
-            float my = std::clamp(inp.move_y, -1.0f, 1.0f);
-            const bool moving = (actor.pinned_by_entity_id == 0) && (std::abs(mx) > 0.05f || std::abs(my) > 0.05f);
-            if (moving) {
-                const float len = std::hypot(mx, my);
-                if (len > 1.0f) {
-                    mx /= len;
-                    my /= len;
-                }
-                if (mx > 0.05f) actor.facing_right = true;
-                if (mx < -0.05f) actor.facing_right = false;
-
-                const float base_spd = sprinting ? actor.stats.evaluate(StatId::SprintSpeed)
-                                                 : actor.stats.evaluate(StatId::WalkSpeed);
-                const float speed = actor.downed ? (base_spd * 0.25f) : base_spd;
-                move_actor_with_collisions(actor, mx * speed * dt, my * speed * depth_ratio * dt);
-            }
-
-            if (actor.action_lock_timer <= 0.0f) {
-                if (actor.downed || actor.pinned_by_entity_id != 0) {
-                    actor.anim = net::NetAnimState::Hurt;
-                } else {
-                    actor.anim = moving ? (sprinting ? net::NetAnimState::Run : net::NetAnimState::Walk)
-                                        : net::NetAnimState::Idle;
-                }
-            }
+            apply_soldier_motion(actor, inp.move_x, inp.move_y, sprinting, dt, depth_ratio);
         } else {
             update_enemy_ai(actor, dt);
         }
     }
+
+    // Soft separation between overlapping same-faction AI actors (prevents choke-point gridlock)
+    apply_soft_separation(dt);
 
     // Drain any deferred spawns (e.g. Witch horde screams) safely outside the actor loop
     if (!deferred_spawns_.empty()) {
@@ -1791,6 +2312,8 @@ net::WorldSnapshotMsg MatchRoom::build_snapshot_for(std::uint32_t player_id) con
     snap.extraction_x = extraction_trigger_x_;
     snap.match_over = match_over_;
     snap.victory = victory_;
+    snap.paused = paused_;
+    snap.paused_by_player_id = paused_by_;
     if (auto it = inputs_.find(player_id); it != inputs_.end()) {
         snap.last_input_seq = it->second.latest.input_seq;
     }
@@ -1868,7 +2391,9 @@ std::vector<std::uint32_t> MatchRoom::player_ids() const {
     std::vector<std::uint32_t> ids;
     ids.reserve(lobby_players_.size());
     for (const auto& p : lobby_players_) {
-        ids.push_back(p.player_id);
+        if (!p.is_bot) {
+            ids.push_back(p.player_id);
+        }
     }
     return ids;
 }

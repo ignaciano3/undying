@@ -5,6 +5,7 @@ add_executable(undying_tests
     test_protocol.cpp
     test_combat_and_director.cpp
     test_campaign_and_persistence.cpp
+    test_bots_pause_pickups.cpp
 )
 
 target_link_libraries(undying_tests

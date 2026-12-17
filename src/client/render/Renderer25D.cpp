@@ -122,6 +122,7 @@ void Renderer25D::begin_frame(const Camera25D& camera) {
     pickups_.clear();
     beacons_.clear();
     debug_boxes_.clear();
+    health_bars_.clear();
 }
 
 void Renderer25D::submit_obstacle(const ObstacleDrawCmd& cmd) {
@@ -168,6 +169,10 @@ void Renderer25D::submit_beacon(const BeaconDrawCmd& cmd) {
 
 void Renderer25D::submit_debug_box(const DebugBoxCmd& cmd) {
     debug_boxes_.push_back(cmd);
+}
+
+void Renderer25D::submit_health_bar(const HealthBarDrawCmd& cmd) {
+    health_bars_.push_back(cmd);
 }
 
 Renderer25D::ViewportTransform Renderer25D::compute_viewport() const {
@@ -360,6 +365,84 @@ void Renderer25D::draw_debug(const ViewportTransform& vp) const {
                 b.origin.x - frame_camera_.x - 1.5f, b.origin.y - b.origin.z, 3.0f, b.origin.z, vp);
             SDL_RenderFillRect(renderer_, &stem);
         }
+    }
+}
+
+void Renderer25D::draw_health_bars(const ViewportTransform& vp) const {
+    if (health_bars_.empty()) {
+        return;
+    }
+    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+
+    for (const auto& cmd : health_bars_) {
+        const float ds = effective_scale(cmd.world_pos.y);
+        const float w = 64.0f * ds;
+        const float h = 7.0f;
+        const float vx = (cmd.world_pos.x - frame_camera_.x) - w * 0.5f;
+        const float vy = cmd.world_pos.y - cmd.world_pos.z - cmd.height - 22.0f;
+
+        const SDL_FRect bg = virtual_to_window(vx, vy, w, h, vp);
+        SDL_SetRenderDrawColor(renderer_, 14, 16, 20, 205);
+        SDL_RenderFillRect(renderer_, &bg);
+
+        const float inner_x = vx + 1.0f;
+        const float inner_y = vy + 1.0f;
+        const float inner_w = std::max(0.0f, w - 2.0f);
+        const float inner_h = std::max(1.0f, h - 2.0f);
+        const float frac = std::clamp(cmd.fraction, 0.0f, 1.0f);
+
+        if (cmd.downed) {
+            if (frac > 0.0f) {
+                const SDL_FRect fill = virtual_to_window(inner_x, inner_y, inner_w * frac, inner_h, vp);
+                SDL_SetRenderDrawColor(renderer_, 230, 48, 52, 245);
+                SDL_RenderFillRect(renderer_, &fill);
+            }
+            if (cmd.revive_fraction > 0.0f) {
+                const float rev = std::clamp(cmd.revive_fraction, 0.0f, 1.0f);
+                const float rev_y = vy + h + 2.0f;
+                const float rev_h = 5.0f;
+                const SDL_FRect rev_bg = virtual_to_window(vx, rev_y, w, rev_h, vp);
+                SDL_SetRenderDrawColor(renderer_, 14, 16, 20, 200);
+                SDL_RenderFillRect(renderer_, &rev_bg);
+
+                const SDL_FRect rev_fill = virtual_to_window(inner_x, rev_y + 1.0f, inner_w * rev, rev_h - 2.0f, vp);
+                SDL_SetRenderDrawColor(renderer_, 245, 250, 255, 250);
+                SDL_RenderFillRect(renderer_, &rev_fill);
+
+                SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 235);
+                SDL_RenderRect(renderer_, &rev_bg);
+            }
+        } else {
+            if (frac > 0.0f) {
+                std::uint8_t r = 0;
+                std::uint8_t g = 0;
+                std::uint8_t b = 0;
+                if (frac < 0.5f) {
+                    const float t = frac * 2.0f;
+                    r = static_cast<std::uint8_t>(235.0f + (245.0f - 235.0f) * t);
+                    g = static_cast<std::uint8_t>(55.0f + (210.0f - 55.0f) * t);
+                    b = 55;
+                } else {
+                    const float t = (frac - 0.5f) * 2.0f;
+                    r = static_cast<std::uint8_t>(245.0f + (65.0f - 245.0f) * t);
+                    g = static_cast<std::uint8_t>(210.0f + (225.0f - 210.0f) * t);
+                    b = static_cast<std::uint8_t>(55.0f + (95.0f - 55.0f) * t);
+                }
+                const SDL_FRect fill = virtual_to_window(inner_x, inner_y, inner_w * frac, inner_h, vp);
+                SDL_SetRenderDrawColor(renderer_, r, g, b, 245);
+                SDL_RenderFillRect(renderer_, &fill);
+            }
+            const float temp_frac = std::clamp(cmd.temp_fraction, 0.0f, 1.0f - frac);
+            if (temp_frac > 0.0f) {
+                const SDL_FRect temp_fill =
+                    virtual_to_window(inner_x + inner_w * frac, inner_y, inner_w * temp_frac, inner_h, vp);
+                SDL_SetRenderDrawColor(renderer_, 105, 205, 255, 240);
+                SDL_RenderFillRect(renderer_, &temp_fill);
+            }
+        }
+
+        SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 235);
+        SDL_RenderRect(renderer_, &bg);
     }
 }
 
@@ -665,6 +748,9 @@ void Renderer25D::end_frame() {
 
     // 8. Optional 2.5D debug overlay
     draw_debug(vp);
+
+    // 9. Overhead health bars (drawn after foreground occluders so they are never occluded)
+    draw_health_bars(vp);
 
     SDL_SetRenderClipRect(renderer_, nullptr);
 }

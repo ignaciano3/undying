@@ -395,6 +395,45 @@ void GameServer::handle_packet(ENetPeer* peer, const std::uint8_t* data, std::si
             break;
         }
 
+        case net::MsgType::LobbyBotReq: {
+            const auto req = net::decode_lobby_bot_req(data, size);
+            if (!req || sess->match_id == 0) {
+                return;
+            }
+            auto mit = matches_.find(sess->match_id);
+            if (mit == matches_.end()) {
+                return;
+            }
+            std::string err;
+            const bool ok = req->add
+                ? mit->second->add_bot(sess->player_id, req->soldier_id, err)
+                : mit->second->remove_bot(sess->player_id, req->bot_player_id, err);
+            if (!ok) {
+                send_error(peer, err);
+                return;
+            }
+            broadcast_lobby_state(*mit->second);
+            break;
+        }
+
+        case net::MsgType::PauseReq: {
+            const auto req = net::decode_pause_req(data, size);
+            if (!req || sess->match_id == 0) {
+                return;
+            }
+            auto mit = matches_.find(sess->match_id);
+            if (mit == matches_.end()) {
+                return;
+            }
+            std::string err;
+            if (!mit->second->set_paused(sess->player_id, req->paused, err)) {
+                send_error(peer, err);
+                return;
+            }
+            broadcast_snapshots_and_events(*mit->second, true);
+            break;
+        }
+
         default:
             break;
     }
