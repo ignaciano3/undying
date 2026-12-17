@@ -263,37 +263,114 @@ void Renderer25D::draw_tiled_layer(const TextureEntry* tex, float scroll_factor,
     SDL_SetTextureAlphaMod(tex->texture, 255);
 }
 
-void Renderer25D::draw_background_parallax(const ViewportTransform& vp) const {
-    constexpr float kArtRoadCurbY = 915.0f;
-    const float horizon_shift = std::min(0.0f, depth_band_.road_y_min - kArtRoadCurbY);
-    float road_height_scale = 1.0f;
-    float road_y_offset = 0.0f;
-    if (depth_band_.road_y_min < kArtRoadCurbY) {
-        const float art_road_h = std::max(1.0f, kVirtualHeight - kArtRoadCurbY);
-        const float target_road_h = std::max(art_road_h, kVirtualHeight - depth_band_.road_y_min);
-        road_height_scale = target_road_h / art_road_h;
-        road_y_offset = kVirtualHeight * (1.0f - road_height_scale);
+void Renderer25D::draw_tiled_layer_band(const TextureEntry* tex, float scroll_factor, float x_phase_virtual,
+                                        float src_y_norm, float src_h_norm, float dst_y_virtual, float dst_h_virtual,
+                                        float alpha, SDL_Color mod, const ViewportTransform& vp) const {
+    if (!tex || !tex->texture || tex->width <= 0 || tex->height <= 0 || alpha <= 0.001f || dst_h_virtual <= 0.0f) {
+        return;
     }
+
+    SDL_SetTextureColorMod(tex->texture, mod.r, mod.g, mod.b);
+    SDL_SetTextureAlphaMod(tex->texture, static_cast<std::uint8_t>(std::clamp(alpha, 0.0f, 1.0f) * 255.0f));
+
+    const float tile_w = kVirtualWidth;
+    float scroll = std::fmod(frame_camera_.x * scroll_factor + x_phase_virtual, tile_w);
+    if (scroll < 0.0f) {
+        scroll += tile_w;
+    }
+
+    const SDL_FRect src{
+        0.0f,
+        src_y_norm * static_cast<float>(tex->height),
+        static_cast<float>(tex->width),
+        src_h_norm * static_cast<float>(tex->height)
+    };
+
+    for (int i = -1; i <= 1; ++i) {
+        const float vx = static_cast<float>(i) * tile_w - scroll;
+        if (vx + tile_w < -64.0f || vx > kVirtualWidth + 64.0f) {
+            continue;
+        }
+        const SDL_FRect dst = virtual_to_window(vx, dst_y_virtual, tile_w, dst_h_virtual, vp);
+        SDL_RenderTexture(renderer_, tex->texture, &src, &dst);
+    }
+
+    SDL_SetTextureColorMod(tex->texture, 255, 255, 255);
+    SDL_SetTextureAlphaMod(tex->texture, 255);
+}
+
+void Renderer25D::draw_tiled_road(const TextureEntry* tex, float scroll_factor, float alpha, float horizon_shift,
+                                  const ViewportTransform& vp) const {
+    if (!tex || !tex->texture || alpha <= 0.001f) {
+        return;
+    }
+
+    // Top curb + upper road at exact 1:1 native pixel-art scale
+    draw_tiled_layer(tex, scroll_factor, alpha, SDL_Color{255, 255, 255, 255}, horizon_shift, 1.0f, vp);
+
+    if (horizon_shift >= -0.5f) {
+        return;
+    }
+
+    // Extend the lower ground body at 1:1 native scale using feathered, horizontally phase-shifted strips
+    // cropped below the top curb highlight (y = 960..1080 in the 1080p art, aligned to the 4x4 pixel grid).
+    constexpr float kBodySrcY = 960.0f;
+    constexpr float kBodyH = 120.0f;
+    constexpr float kFeatherH = 24.0f;
+    constexpr int kFeatherBands = 6;
+    constexpr float kBandH = kFeatherH / static_cast<float>(kFeatherBands); // 4.0f
+    constexpr std::array<float, 3> kPhaseOffsets{712.0f, 1364.0f, 348.0f};
+    constexpr std::array<float, 3> kShadeMults{0.96f, 0.90f, 0.85f};
+
+    float covered_bottom = kVirtualHeight + horizon_shift;
+    for (std::size_t pass = 0; pass < kPhaseOffsets.size() && covered_bottom < kVirtualHeight; ++pass) {
+        const float phase = kPhaseOffsets[pass];
+        const auto shade = static_cast<std::uint8_t>(std::clamp(kShadeMults[pass] * 255.0f, 0.0f, 255.0f));
+        const SDL_Color mod{shade, shade, shade, 255};
+
+        for (int b = 0; b < kFeatherBands; ++b) {
+            const float src_y = kBodySrcY + static_cast<float>(b) * kBandH;
+            const float dst_y = covered_bottom - kFeatherH + static_cast<float>(b) * kBandH;
+            const float feather_alpha =
+                alpha * static_cast<float>(b + 1) / static_cast<float>(kFeatherBands + 1);
+            draw_tiled_layer_band(tex, scroll_factor, phase, src_y / kVirtualHeight, kBandH / kVirtualHeight,
+                                  dst_y, kBandH, feather_alpha, mod, vp);
+        }
+
+        const float solid_src_y = kBodySrcY + kFeatherH;
+        const float solid_h = kBodyH - kFeatherH; // 96.0f
+        draw_tiled_layer_band(tex, scroll_factor, phase, solid_src_y / kVirtualHeight, solid_h / kVirtualHeight,
+                              covered_bottom, solid_h, alpha, mod, vp);
+
+        covered_bottom += solid_h;
+    }
+}
+
+void Renderer25D::draw_background_parallax(const ViewportTransform& vp) const {
+    constexpr float kArtRoadCurbY = 916.0f;
+    const float horizon_shift = std::min(0.0f, depth_band_.road_y_min - kArtRoadCurbY);
 
     const SDL_Color white{255, 255, 255, 255};
     for (const auto& layer : layers_) {
         if (layer.foreground) {
             continue;
         }
-        float y_offset = 0.0f;
-        float height_scale = 1.0f;
         if (layer.is_road) {
-            y_offset = road_y_offset;
-            height_scale = road_height_scale;
-        } else if (layer.scroll_factor > 0.05f) {
-            y_offset = horizon_shift;
+            if (layer.bright) {
+                draw_tiled_road(layer.bright, layer.scroll_factor, 1.0f, horizon_shift, vp);
+            }
+            if (layer.pale && mood_pale_blend_ > 0.001f) {
+                draw_tiled_road(layer.pale, layer.scroll_factor, mood_pale_blend_, horizon_shift, vp);
+            }
+            continue;
         }
 
+        const float y_offset = (layer.scroll_factor > 0.05f) ? horizon_shift : 0.0f;
         if (layer.bright) {
-            draw_tiled_layer(layer.bright, layer.scroll_factor, 1.0f, white, y_offset, height_scale, vp);
+            draw_tiled_layer(layer.bright, layer.scroll_factor, 1.0f, white, y_offset, 1.0f, vp);
         }
         if (layer.pale && mood_pale_blend_ > 0.001f) {
-            draw_tiled_layer(layer.pale, layer.scroll_factor, mood_pale_blend_, white, y_offset, height_scale, vp);
+            draw_tiled_layer(layer.pale, layer.scroll_factor, mood_pale_blend_, white, y_offset, 1.0f, vp);
         }
     }
 }

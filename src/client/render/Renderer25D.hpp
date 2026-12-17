@@ -198,6 +198,11 @@ private:
 
     void draw_tiled_layer(const TextureEntry* tex, float scroll_factor, float alpha, SDL_Color mod,
                           float y_offset_virtual, float height_scale, const ViewportTransform& vp) const;
+    void draw_tiled_layer_band(const TextureEntry* tex, float scroll_factor, float x_phase_virtual,
+                               float src_y_norm, float src_h_norm, float dst_y_virtual, float dst_h_virtual,
+                               float alpha, SDL_Color mod, const ViewportTransform& vp) const;
+    void draw_tiled_road(const TextureEntry* tex, float scroll_factor, float alpha, float horizon_shift,
+                         const ViewportTransform& vp) const;
     void draw_background_parallax(const ViewportTransform& vp) const;
     void draw_road_depth_vignette(const ViewportTransform& vp) const;
     void draw_ground_shadow(const Vec3& pos, float rx, float ry, const ViewportTransform& vp) const;
