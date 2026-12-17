@@ -197,6 +197,7 @@ private:
     const ObstaclePlacement* find_blocking_obstacle(const FootprintBox& box) const noexcept;
     bool collides_any_obstacle(const FootprintBox& box) const noexcept;
     Vec3 find_clear_spawn(Vec3 desired, float half_w, float half_d, float height) const noexcept;
+    float enemy_spawn_y(float unit_frac) const noexcept;
     void move_actor_with_collisions(SimActor& actor, float dx, float dy, bool ignore_entities = false);
     void compute_ai_steering(SimActor& actor, float dx_target, float dy_target, float speed, float dt,
                              float depth_ratio, float& out_mx, float& out_my) const noexcept;

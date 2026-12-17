@@ -618,3 +618,45 @@ TEST_CASE("Normal 1p baseline roster parity and 4p Nightmare Sunset roster cap",
     }
     REQUIRE(nightmare.build_snapshot_for(1).entities.size() < 400);
 }
+
+TEST_CASE("Enemy spawns span the vertical road while staying above the bottom edge", "[server][spawn]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+    const MapDef* map = registry.find_map("war_street_arena");
+    REQUIRE(map != nullptr);
+
+    auto check_enemy_y_band = [&](const WorldSnapshotMsg& snap) {
+        float min_y = 1e9f;
+        float max_y = -1e9f;
+        int count = 0;
+        for (const auto& e : snap.entities) {
+            if (e.kind == NetEntityKind::Enemy && e.alive) {
+                min_y = std::min(min_y, e.pos.y);
+                max_y = std::max(max_y, e.pos.y);
+                ++count;
+            }
+        }
+        REQUIRE(count > 0);
+        REQUIRE(min_y <= map->road_y_min + 36.0f);
+        REQUIRE(max_y <= map->road_y_max - 68.0f);
+        REQUIRE((max_y - min_y) >= 160.0f);
+    };
+
+    SECTION("ClearTheZone initial roster spans vertically with bottom clearance") {
+        MatchRoom room(5600, GameMode::ClearTheZone, *map, 11, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Solo", "idf", err));
+        REQUIRE(room.start_match(err));
+        check_enemy_y_band(room.build_snapshot_for(1));
+    }
+
+    SECTION("Survival director spawns span vertically with bottom clearance") {
+        MatchRoom room(5601, GameMode::Survival, *map, 22, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Solo", "idf", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+        REQUIRE(room.apply_cheat(1, {CheatAction::TriggerExtraction, "", 0}, err));
+        check_enemy_y_band(room.build_snapshot_for(1));
+    }
+}

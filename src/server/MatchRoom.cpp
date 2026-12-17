@@ -320,18 +320,21 @@ Vec3 MatchRoom::find_clear_spawn(Vec3 desired, float half_w, float half_d, float
         return desired;
     }
 
+    const bool prefer_up = desired.y > (active_map_.road_y_min + active_map_.road_y_max) * 0.5f;
     for (int step = 1; step <= 16; ++step) {
         const float dx = static_cast<float>(step) * 32.0f;
         const float dy = static_cast<float>(step) * 18.0f;
+        const float first_dy = prefer_up ? -dy : dy;
+        const float second_dy = -first_dy;
         const Vec3 candidates[] = {
-            {desired.x, std::clamp(desired.y + dy, active_map_.road_y_min, active_map_.road_y_max), desired.z},
-            {desired.x, std::clamp(desired.y - dy, active_map_.road_y_min, active_map_.road_y_max), desired.z},
+            {desired.x, std::clamp(desired.y + first_dy, active_map_.road_y_min, active_map_.road_y_max), desired.z},
+            {desired.x, std::clamp(desired.y + second_dy, active_map_.road_y_min, active_map_.road_y_max), desired.z},
             {std::clamp(desired.x - dx, min_x, max_x), desired.y, desired.z},
             {std::clamp(desired.x + dx, min_x, max_x), desired.y, desired.z},
             {std::clamp(desired.x - dx, min_x, max_x),
-             std::clamp(desired.y + dy, active_map_.road_y_min, active_map_.road_y_max), desired.z},
+             std::clamp(desired.y + first_dy, active_map_.road_y_min, active_map_.road_y_max), desired.z},
             {std::clamp(desired.x + dx, min_x, max_x),
-             std::clamp(desired.y - dy, active_map_.road_y_min, active_map_.road_y_max), desired.z},
+             std::clamp(desired.y + second_dy, active_map_.road_y_min, active_map_.road_y_max), desired.z},
         };
         for (const Vec3& c : candidates) {
             if (!collides_any_obstacle(FootprintBox{c, half_w + 8.0f, half_d + 6.0f, height})) {
@@ -340,6 +343,17 @@ Vec3 MatchRoom::find_clear_spawn(Vec3 desired, float half_w, float half_d, float
         }
     }
     return desired;
+}
+
+float MatchRoom::enemy_spawn_y(float unit_frac) const noexcept {
+    const float road_span = std::max(0.0f, active_map_.road_y_max - active_map_.road_y_min);
+    const float top_margin = std::min(14.0f, road_span * 0.10f);
+    // Reserve bottom clearance so spawned zombies stay fully visible even when the vertical
+    // camera pans up toward the far curb (camera_.y = -80px).
+    const float bottom_margin = std::min(72.0f, road_span * 0.25f);
+    const float y_min = active_map_.road_y_min + top_margin;
+    const float y_max = std::max(y_min, active_map_.road_y_max - bottom_margin);
+    return y_min + (y_max - y_min) * std::clamp(unit_frac, 0.0f, 1.0f);
 }
 
 void MatchRoom::clear_enemies_for_test() {
@@ -431,7 +445,6 @@ std::uint32_t MatchRoom::spawn_pickup(net::NetPickupKind kind, float x, float y)
 
 void MatchRoom::spawn_initial_entities() {
     const float road_mid = (active_map_.road_y_min + active_map_.road_y_max) * 0.5f;
-    const float road_span = active_map_.road_y_max - active_map_.road_y_min;
 
     // Spawn squad cleanly near the left side of the map facing right (safe start zone, no enemies on left)
     for (std::size_t i = 0; i < lobby_players_.size(); ++i) {
@@ -514,8 +527,7 @@ void MatchRoom::spawn_initial_entities() {
             static_cast<std::size_t>(std::max(1L, std::lround((5 + 2 * players) * count_scale)));
         for (std::size_t i = 0; i < initial_commons; ++i) {
             const float x = first_enemy_x + static_cast<float>(i) * 260.0f;
-            const float y = active_map_.road_y_min + 14.0f +
-                            (road_span - 28.0f) * (static_cast<float>(((i + seed_) * 37) % 100) / 100.0f);
+            const float y = enemy_spawn_y(static_cast<float>(((i + seed_) * 37) % 100) / 100.0f);
             spawn_enemy_at(commons[i % commons.size()]->id, {x, y, 0.0f}, false, false);
         }
         // Starter arena supplies down the street (delayed so match starts empty of free pickups)
@@ -548,8 +560,7 @@ void MatchRoom::spawn_initial_entities() {
             const float progress =
                 static_cast<float>(i) / static_cast<float>(std::max<std::size_t>(1, total_enemies - 1));
             const float x = first_enemy_x + progress * usable_span;
-            const float y = active_map_.road_y_min + 14.0f +
-                            (road_span - 28.0f) * (static_cast<float>(((i + seed_) * 37) % 100) / 100.0f);
+            const float y = enemy_spawn_y(static_cast<float>(((i + seed_) * 37) % 100) / 100.0f);
 
             const EnemyDef* chosen = commons[i % commons.size()];
             if (witch_def && !witch_placed && i == guaranteed_witch_idx) {
@@ -667,14 +678,12 @@ void MatchRoom::spawn_from_director(const std::vector<SpawnRequest>& reqs) {
         squad_x = (squad_x - active_map_.width * 0.5f) / static_cast<float>(count);
     }
 
-    const float road_span = active_map_.road_y_max - active_map_.road_y_min;
     for (std::size_t i = 0; i < reqs.size(); ++i) {
         const auto& req = reqs[i];
         const float offset = req.from_right_edge ? (980.0f + static_cast<float>(i) * 45.0f)
                                                  : -(980.0f + static_cast<float>(i) * 45.0f);
         const float sx = std::clamp(squad_x + offset, 64.0f, active_map_.width - 64.0f);
-        const float sy = active_map_.road_y_min + 14.0f +
-                         (road_span - 28.0f) * (static_cast<float>(((server_tick_ + i * 29) % 100)) / 100.0f);
+        const float sy = enemy_spawn_y(static_cast<float>((server_tick_ + i * 29) % 100) / 100.0f);
         spawn_enemy_at(req.enemy_id, {sx, sy, 0.0f}, !req.from_right_edge, req.alerted, req.hp_mult, req.speed_mult,
                        req.damage_mult);
     }

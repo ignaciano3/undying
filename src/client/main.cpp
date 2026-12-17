@@ -164,7 +164,8 @@ void init_menu_backdrop_zombies(ClientApp& app, const undying::MapDef& map, std:
         ClientApp::MenuDecorZombie z;
         z.enemy_id = eid;
         z.rel_x = rel_x;
-        z.y = road_min + 10.0f + (road_span - 18.0f) * y_frac;
+        const float bottom_margin = std::min(56.0f, road_span * 0.20f);
+        z.y = road_min + 10.0f + std::max(0.0f, road_span - 10.0f - bottom_margin) * y_frac;
         z.world_vel_x = vel_x;
         z.facing_right = (vel_x > 0.0f);
         z.base_scale = (idle && idle->frame_size <= 96) ? 2.15f : 2.0f;
