@@ -186,7 +186,7 @@ std::vector<SpawnRequest> AIDirector::update(float dt, const DirectorTelemetry& 
     if (phase_ == net::DirectorPhase::Peak && !peak_burst_emitted_) {
         peak_burst_emitted_ = true;
         const int burst = std::max(
-            2, std::min(max_commons - telemetry.active_commons,
+            0, std::min(max_commons - telemetry.active_commons,
                         static_cast<int>(std::lround((4 + players * 2) * count_scale))));
         for (int i = 0; i < burst; ++i) {
             const std::string cid = pick_common_id();

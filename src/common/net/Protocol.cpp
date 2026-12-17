@@ -23,6 +23,16 @@ bool read_enum(ByteReader& r, EnumT& out, EnumT max_valid) noexcept {
     return true;
 }
 
+bool read_difficulty(ByteReader& r, Difficulty& out) noexcept {
+    std::uint8_t raw = 0;
+    if (!r.read_u8(raw)) {
+        return false;
+    }
+    out = raw <= static_cast<std::uint8_t>(Difficulty::Nightmare) ? static_cast<Difficulty>(raw)
+                                                                  : Difficulty::Normal;
+    return true;
+}
+
 } // namespace
 
 void ByteWriter::write_u8(std::uint8_t v) {
@@ -214,7 +224,7 @@ std::optional<MatchListMsg> decode_match_list(const std::uint8_t* data, std::siz
         MatchSummary m;
         if (!r.read_u32(m.match_id) || !read_enum(r, m.mode, GameMode::Campaign) || !r.read_string(m.map_id, 128) ||
             !r.read_u8(m.player_count) || !r.read_u8(m.max_players) || !r.read_bool(m.in_progress) ||
-            !read_enum(r, m.difficulty, Difficulty::Nightmare)) {
+            !read_difficulty(r, m.difficulty)) {
             return std::nullopt;
         }
         msg.matches.push_back(std::move(m));
@@ -238,7 +248,7 @@ std::optional<CreateMatchReq> decode_create_match_req(const std::uint8_t* data, 
     CreateMatchReq msg;
     if (!consume_header(r, MsgType::CreateMatchReq) || !read_enum(r, msg.mode, GameMode::Campaign) ||
         !r.read_string(msg.map_id, 128) || !r.read_u32(msg.seed) || !r.read_string(msg.soldier_id, 64) ||
-        !read_enum(r, msg.difficulty, Difficulty::Nightmare)) {
+        !read_difficulty(r, msg.difficulty)) {
         return std::nullopt;
     }
     return msg;
@@ -326,7 +336,7 @@ std::optional<LobbyStateMsg> decode_lobby_state(const std::uint8_t* data, std::s
         }
         msg.players.push_back(std::move(p));
     }
-    if (!read_enum(r, msg.difficulty, Difficulty::Nightmare)) {
+    if (!read_difficulty(r, msg.difficulty)) {
         return std::nullopt;
     }
     return msg;

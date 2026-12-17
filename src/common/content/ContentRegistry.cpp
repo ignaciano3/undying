@@ -442,7 +442,7 @@ float largest_walkable_gap(float width, float road_y_min, float road_y_max,
     if (road_y_max <= road_y_min) {
         return 0.0f;
     }
-    float best = 0.0f;
+    float worst = road_y_max - road_y_min;
     constexpr float kStep = 10.0f;
     for (float x = 0.0f; x <= width + 0.001f; x += kStep) {
         std::vector<std::pair<float, float>> intervals;
@@ -458,15 +458,17 @@ float largest_walkable_gap(float width, float road_y_min, float road_y_max,
         }
         std::sort(intervals.begin(), intervals.end());
         float cursor = road_y_min;
+        float gap_at_x = 0.0f;
         for (const auto& [lo, hi] : intervals) {
             if (lo > cursor) {
-                best = std::max(best, lo - cursor);
+                gap_at_x = std::max(gap_at_x, lo - cursor);
             }
             cursor = std::max(cursor, hi);
         }
-        best = std::max(best, road_y_max - cursor);
+        gap_at_x = std::max(gap_at_x, road_y_max - cursor);
+        worst = std::min(worst, gap_at_x);
     }
-    return best;
+    return worst;
 }
 
 } // namespace undying

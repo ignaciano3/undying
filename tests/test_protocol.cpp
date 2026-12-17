@@ -130,7 +130,9 @@ TEST_CASE("Protocol encodes and decodes all control & lobby messages cleanly", "
         REQUIRE(kProtocolVersion == 7);
         auto bad_difficulty = dcb;
         bad_difficulty.back() = 9; // difficulty is the final byte; 9 is out of range
-        REQUIRE_FALSE(decode_create_match_req(bad_difficulty.data(), bad_difficulty.size()).has_value());
+        const auto bad_decoded = decode_create_match_req(bad_difficulty.data(), bad_difficulty.size());
+        REQUIRE(bad_decoded.has_value());
+        REQUIRE(bad_decoded->difficulty == Difficulty::Normal);
     }
 }
 

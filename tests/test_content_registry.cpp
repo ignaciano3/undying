@@ -135,5 +135,9 @@ TEST_CASE("ContentRegistry loads all modular YAML manifests deterministically", 
         REQUIRE(reg_a.find_map("war_night_arena")->obstacles.size() == 10);
         REQUIRE(reg_a.find_map("war_industrial_arena")->obstacles.size() == 11);
         REQUIRE(reg_a.find_map("war_sunset_arena")->obstacles.size() == 13);
+
+        std::vector<ObstaclePlacement> blocking = {
+            ObstaclePlacement{"crater", 3400.0f, 980.0f, 80.0f, 120.0f, false}};
+        REQUIRE(largest_walkable_gap(5760.0f, 905.0f, 1055.0f, blocking) < 50.0f);
     }
 }

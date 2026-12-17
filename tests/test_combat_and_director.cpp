@@ -155,12 +155,12 @@ TEST_CASE("Difficulty drives director caps and special unlock timing", "[server]
     REQUIRE(nightmare.max_specials_for(4) == 8);  // 9.2 clamped to 8
 
     SECTION("Nightmare spawns a special during the first build-up; Easy does not") {
-        auto run = [&](Difficulty difficulty) {
+        auto run = [&](Difficulty difficulty, int seconds) {
             AIDirector director(GameMode::Survival, 7, registry, difficulty, ThreatDef{});
             DirectorTelemetry tel{};
             tel.player_count = 2;
             bool saw_special = false;
-            for (int s = 0; s < 13; ++s) {
+            for (int s = 0; s < seconds; ++s) {
                 tel.elapsed_sec = static_cast<float>(s);
                 for (const auto& req : director.update(1.0f, tel)) {
                     const auto* edef = registry.find_enemy(req.enemy_id);
@@ -171,8 +171,8 @@ TEST_CASE("Difficulty drives director caps and special unlock timing", "[server]
             }
             return saw_special;
         };
-        REQUIRE(run(Difficulty::Nightmare));
-        REQUIRE_FALSE(run(Difficulty::Easy));
+        REQUIRE(run(Difficulty::Nightmare, 13));
+        REQUIRE_FALSE(run(Difficulty::Easy, 40));
     }
 }
 
@@ -602,6 +602,16 @@ TEST_CASE("Normal 1p baseline roster parity and 4p Nightmare Sunset roster cap",
         REQUIRE(nightmare.add_player(i + 1, "Squad", "idf", err));
     }
     REQUIRE(nightmare.start_match(err));
+    {
+        int high_tier_specials = 0;
+        for (const auto& e : nightmare.build_snapshot_for(1).entities) {
+            if (e.kind != NetEntityKind::Enemy) continue;
+            const auto* edef = registry.find_enemy_by_id(e.content_id);
+            if (edef && edef->is_special && edef->director_cost >= 5) ++high_tier_specials;
+        }
+        // Nightmare unlocks every special tier at progress 0 (Witch plus high-tier specials).
+        REQUIRE(high_tier_specials >= 2);
+    }
     REQUIRE(count_enemies(nightmare.build_snapshot_for(1)) == 80);
     for (int i = 0; i < 60; ++i) {
         nightmare.tick(1.0f / 60.0f);

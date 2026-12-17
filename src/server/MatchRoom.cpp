@@ -495,10 +495,10 @@ void MatchRoom::spawn_initial_entities() {
             }
         }
         const float intro = preset_.special_intro_progress;
-        const float tier2 = intro + 0.25f * (1.0f - intro);
-        const float tier3 = intro + 0.50f * (1.0f - intro);
-        const std::size_t guaranteed_witch_idx = static_cast<std::size_t>(
-            std::lround(preset_.witch_intro_progress * static_cast<float>(total_enemies - 1)));
+        const float tier2 = preset_.special_unlock_sec[1] <= 0.0f ? intro : intro + 0.25f * (1.0f - intro);
+        const float tier3 = preset_.special_unlock_sec[2] <= 0.0f ? intro : intro + 0.50f * (1.0f - intro);
+        const std::size_t guaranteed_witch_idx = static_cast<std::size_t>(std::lround(
+            preset_.witch_intro_progress * static_cast<float>(total_enemies > 0 ? total_enemies - 1 : 0)));
         auto tier_allowed = [&](float progress, std::size_t tier) {
             const float gate = tier == 0 ? intro : (tier == 1 ? tier2 : tier3);
             return progress >= gate;
