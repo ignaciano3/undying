@@ -1,0 +1,27 @@
+add_executable(undying_client
+    main.cpp
+    audio/AudioManager.cpp
+    net/NetworkClient.cpp
+    net/MultiplayerScene.cpp
+    render/TextureCache.cpp
+    render/SpriteSheet.cpp
+    render/Renderer25D.cpp
+    sandbox/SandboxScene.cpp
+)
+
+target_include_directories(undying_client PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}"
+)
+
+target_link_libraries(undying_client
+    PRIVATE
+        Undying::Common
+        ENet::ENet
+        SDL3::SDL3
+        SDL3_mixer::SDL3_mixer
+        SDL3_ttf::SDL3_ttf
+        ImGui::ImGui
+        undying_warnings
+)
+
+undying_stage_runtime_files(undying_client WITH_MEDIA)
