@@ -1,0 +1,72 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include "math/Projection25D.hpp"
+#include "math/Vec3.hpp"
+
+using namespace undying;
+
+TEST_CASE("2.5D depth alignment matches horizontal hit rules", "[math][collision]") {
+    const FootprintBox soldier{{300.0f, 500.0f, 0.0f}, 20.0f, 12.0f, 96.0f};
+
+    SECTION("Directly aligned entities can shoot each other without colliding") {
+        const FootprintBox infected{{120.0f, 500.0f, 0.0f}, 18.0f, 11.0f, 92.0f};
+        REQUIRE(soldier.aligned_in_depth(infected));
+        REQUIRE_FALSE(soldier.collides_with(infected));
+    }
+
+    SECTION("Partially overlapping depth bands are still aligned") {
+        const FootprintBox infected{{120.0f, 518.0f, 0.0f}, 18.0f, 11.0f, 92.0f};
+        REQUIRE(soldier.aligned_in_depth(infected));
+    }
+
+    SECTION("Entities separated on Y axis are not aligned") {
+        const FootprintBox infected{{120.0f, 460.0f, 0.0f}, 18.0f, 11.0f, 92.0f};
+        REQUIRE_FALSE(soldier.aligned_in_depth(infected));
+    }
+
+    SECTION("Entities occupying the same ground footprint collide") {
+        const FootprintBox infected{{310.0f, 505.0f, 0.0f}, 18.0f, 11.0f, 92.0f};
+        REQUIRE(soldier.collides_with(infected));
+    }
+
+    SECTION("Airborne leaping Jumper clears ground crater/entity when z exceeds obstacle height") {
+        const FootprintBox crater{{300.0f, 500.0f, 0.0f}, 50.0f, 20.0f, 10.0f};
+        const FootprintBox leaping_jumper{{300.0f, 500.0f, 25.0f}, 18.0f, 11.0f, 88.0f};
+        REQUIRE_FALSE(leaping_jumper.collides_with(crater));
+    }
+}
+
+TEST_CASE("Foreshortened elliptical AoE check", "[math][collision]") {
+    const FootprintBox target_inside{{150.0f, 515.0f, 0.0f}, 18.0f, 11.0f, 92.0f};
+    const FootprintBox target_outside_y{{100.0f, 560.0f, 0.0f}, 18.0f, 11.0f, 92.0f};
+
+    REQUIRE(target_inside.within_elliptical_aoe(100.0f, 500.0f, 80.0f, 35.0f));
+    REQUIRE_FALSE(target_outside_y.within_elliptical_aoe(100.0f, 500.0f, 80.0f, 35.0f));
+}
+
+TEST_CASE("Circular-buffer wrap helpers", "[math][wrap]") {
+    REQUIRE(wrap_x(-10.0f, 1000.0f) == Catch::Approx(990.0f));
+    REQUIRE(wrap_x(1025.0f, 1000.0f) == Catch::Approx(25.0f));
+    REQUIRE(wrapped_delta_x(990.0f, 15.0f, 1000.0f) == Catch::Approx(25.0f));
+    REQUIRE(wrapped_delta_x(15.0f, 990.0f, 1000.0f) == Catch::Approx(-25.0f));
+}
+
+TEST_CASE("2.5D projection, depth scaling, and shadow height response", "[math][25d]") {
+    const DepthBand band{905.0f, 1055.0f, 0.84f, 1.14f};
+
+    REQUIRE(band.depth_scale(905.0f) == Catch::Approx(0.84f));
+    REQUIRE(band.depth_scale(1055.0f) == Catch::Approx(1.14f));
+    REQUIRE(band.depth_scale(980.0f) == Catch::Approx(0.99f));
+
+    // Jumping upward (z > 0) shifts screenY upward while ground shadow stays smaller/softer
+    const ScreenPoint grounded = project_world_to_virtual({500.0f, 980.0f, 0.0f}, 100.0f);
+    const ScreenPoint airborne = project_world_to_virtual({500.0f, 980.0f, 120.0f}, 100.0f);
+    REQUIRE(grounded.x == Catch::Approx(400.0f));
+    REQUIRE(grounded.y == Catch::Approx(980.0f));
+    REQUIRE(airborne.y == Catch::Approx(860.0f));
+
+    REQUIRE(DepthBand::shadow_height_scale(0.0f) == Catch::Approx(1.0f));
+    REQUIRE(DepthBand::shadow_height_scale(150.0f) < 1.0f);
+    REQUIRE(DepthBand::shadow_height_alpha(150.0f) < 1.0f);
+}

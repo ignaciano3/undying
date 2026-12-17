@@ -1,0 +1,464 @@
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include "AIDirector.hpp"
+#include "MatchRoom.hpp"
+#include "content/ContentRegistry.hpp"
+
+using namespace undying;
+using namespace undying::net;
+using namespace undying::server;
+
+namespace {
+
+const NetEntityState* find_player(const WorldSnapshotMsg& snap, std::uint32_t player_id) {
+    for (const auto& e : snap.entities) {
+        if (e.owner_player_id == player_id) return &e;
+    }
+    return nullptr;
+}
+
+const NetEntityState* find_entity(const WorldSnapshotMsg& snap, std::uint32_t entity_id) {
+    for (const auto& e : snap.entities) {
+        if (e.entity_id == entity_id) return &e;
+    }
+    return nullptr;
+}
+
+} // namespace
+
+TEST_CASE("AIDirector transitions cleanly through BuildUp -> Peak -> Relax and handles Witch horde", "[server][director]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+
+    AIDirector director(GameMode::Survival, 42, registry);
+    REQUIRE(director.phase() == DirectorPhase::BuildUp);
+    REQUIRE(director.wave_number() == 1);
+
+    DirectorTelemetry tel{};
+    tel.player_count = 2;
+    tel.avg_hp_ratio = 1.0f;
+
+    // Advance past BuildUp (14s) -> Peak
+    int peak_spawns = 0;
+    for (int i = 0; i < 16; ++i) {
+        tel.elapsed_sec += 1.0f;
+        const auto reqs = director.update(1.0f, tel);
+        if (director.phase() == DirectorPhase::Peak) {
+            peak_spawns += static_cast<int>(reqs.size());
+        }
+    }
+    REQUIRE(director.phase() == DirectorPhase::Peak);
+    REQUIRE(peak_spawns > 0);
+
+    // High squad stress transitions Peak -> Relax early
+    tel.downed_or_pinned = 1;
+    for (int i = 0; i < 8; ++i) {
+        tel.elapsed_sec += 1.0f;
+        director.update(1.0f, tel);
+    }
+    REQUIRE(director.phase() == DirectorPhase::Relax);
+
+    // Relax completes -> back to BuildUp on Wave 2
+    tel.downed_or_pinned = 0;
+    for (int i = 0; i < 10; ++i) {
+        tel.elapsed_sec += 1.0f;
+        director.update(1.0f, tel);
+    }
+    REQUIRE(director.phase() == DirectorPhase::BuildUp);
+    REQUIRE(director.wave_number() >= 2);
+
+    // Witch scream forces immediate Peak horde
+    const auto witch_reqs = director.trigger_witch_horde(6, tel);
+    REQUIRE(director.phase() == DirectorPhase::Peak);
+    REQUIRE(witch_reqs.size() >= 6);
+}
+
+TEST_CASE("AIDirector unlocks Specials progressively and spawns start on the left pushing right", "[server][director]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+    const MapDef* map = registry.find_map("war_street_arena");
+    REQUIRE(map != nullptr);
+
+    SECTION("Players spawn near left edge with zero enemies behind them and common zombies first") {
+        MatchRoom room(2010, GameMode::Survival, *map, 55, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Lead", "idf", err));
+        REQUIRE(room.start_match(err));
+
+        const auto snap = room.build_snapshot_for(1);
+        const auto* p1 = find_player(snap, 1);
+        REQUIRE(p1 != nullptr);
+        REQUIRE(p1->pos.x < 450.0f);
+
+        int enemy_count = 0;
+        for (const auto& e : snap.entities) {
+            if (e.kind == NetEntityKind::Enemy) {
+                ++enemy_count;
+                REQUIRE(e.pos.x > p1->pos.x + 500.0f); // Strictly ahead to the right
+                const auto* edef = registry.find_enemy_by_id(e.content_id);
+                REQUIRE(edef != nullptr);
+                REQUIRE_FALSE(edef->is_special); // Survival starts strictly with common zombies
+            }
+        }
+        REQUIRE(enemy_count > 0);
+    }
+
+    SECTION("AIDirector spawns only common zombies early, then unlocks specials over time") {
+        AIDirector director(GameMode::Survival, 99, registry);
+        DirectorTelemetry tel{};
+        tel.player_count = 2;
+        tel.squad_x = 300.0f;
+
+        // First 18 seconds: ONLY common zombies, and strictly from the right edge!
+        for (int s = 0; s < 18; ++s) {
+            tel.elapsed_sec = static_cast<float>(s);
+            for (const auto& req : director.update(1.0f, tel)) {
+                const auto* edef = registry.find_enemy(req.enemy_id);
+                REQUIRE(edef != nullptr);
+                REQUIRE_FALSE(edef->is_special);
+                REQUIRE(req.from_right_edge);
+            }
+        }
+
+        // Later (t = 25s..90s): specials unlock and start appearing
+        bool saw_special = false;
+        for (int s = 18; s < 95; ++s) {
+            tel.elapsed_sec = static_cast<float>(s);
+            for (const auto& req : director.update(1.0f, tel)) {
+                const auto* edef = registry.find_enemy(req.enemy_id);
+                if (edef && edef->is_special) {
+                    saw_special = true;
+                }
+            }
+        }
+        REQUIRE(saw_special);
+    }
+}
+
+TEST_CASE("Downed Last Stand, teammate hold-to-revive, and 3-down permanent death", "[server][combat]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+    const MapDef* map = registry.find_map("war_street_arena");
+    REQUIRE(map != nullptr);
+
+    MatchRoom room(2001, GameMode::ClearTheZone, *map, 11, registry);
+    std::string err;
+    REQUIRE(room.add_player(1, "Alice", "idf", err));
+    REQUIRE(room.add_player(2, "Bob", "p90", err));
+    REQUIRE(room.start_match(err));
+    room.clear_enemies_for_test();
+    room.spawn_enemy_at("zombie", {2500.0f, 950.0f, 0.0f}, false, false);
+
+    room.set_player_position_for_test(1, {1200.0f, 950.0f, 0.0f}, true);
+    room.set_player_position_for_test(2, {1240.0f, 950.0f, 0.0f}, false);
+
+    // Down player 1 -> switches to Last Stand infinite sidearm with 30s bleedout
+    room.damage_player_for_test(1, 120.0f);
+    auto snap = room.build_snapshot_for(1);
+    const auto* p1 = find_player(snap, 1);
+    REQUIRE(p1 != nullptr);
+    REQUIRE(p1->alive);
+    REQUIRE(p1->downed);
+    REQUIRE(p1->downs_count == 1);
+    REQUIRE(p1->using_sidearm);
+    REQUIRE(p1->reserve_ammo < 0);
+    REQUIRE(p1->bleedout_timer == Catch::Approx(30.0f));
+
+    // Teammate 2 holds E (kInteract) for 3.1s -> revives player 1 at 50% HP
+    room.submit_input(2, {1, 0.0f, 0.0f, InputFlags::kInteract, 0.0f});
+    for (int i = 0; i < 190; ++i) {
+        room.tick(1.0f / 60.0f);
+    }
+    snap = room.build_snapshot_for(1);
+    p1 = find_player(snap, 1);
+    REQUIRE(p1 != nullptr);
+    REQUIRE(p1->alive);
+    REQUIRE_FALSE(p1->downed);
+    REQUIRE(p1->health == Catch::Approx(50.0f));
+
+    // 2nd down -> downed again; 3rd down -> instant permanent death!
+    room.damage_player_for_test(1, 100.0f);
+    snap = room.build_snapshot_for(1);
+    REQUIRE(find_player(snap, 1)->downed);
+    REQUIRE(find_player(snap, 1)->downs_count == 2);
+
+    // Revive once more, then down a 3rd time
+    for (int i = 0; i < 190; ++i) {
+        room.tick(1.0f / 60.0f);
+    }
+    REQUIRE_FALSE(find_player(room.build_snapshot_for(1), 1)->downed);
+
+    room.damage_player_for_test(1, 100.0f);
+    snap = room.build_snapshot_for(1);
+    p1 = find_player(snap, 1);
+    REQUIRE_FALSE(p1->alive);
+    REQUIRE(p1->downs_count == 3);
+}
+
+TEST_CASE("Special infected counterplay: Spear frontal guard, Smoke stun, Acid puddles, Witch scream", "[server][combat]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+    const MapDef* map = registry.find_map("war_street_arena");
+    REQUIRE(map != nullptr);
+
+    SECTION("Spear blocks frontal IDF shots while Scout pierces frontal guard") {
+        MatchRoom room(2002, GameMode::ClearTheZone, *map, 22, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "IDF", "idf", err));
+        REQUIRE(room.add_player(2, "Scout", "scout", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+
+        room.set_player_position_for_test(1, {1000.0f, 950.0f, 0.0f}, true);
+        room.set_player_position_for_test(2, {960.0f, 950.0f, 0.0f}, true);
+        const auto spear_id = room.spawn_enemy_at("spear", {1220.0f, 950.0f, 0.0f}, false, true);
+
+        // Let Spear enter mid-range Protect guard stance facing the players
+        room.tick(0.05f);
+        const float hp_before = find_entity(room.build_snapshot_for(1), spear_id)->health;
+
+        // IDF shoots frontal guard -> mitigated to 20% damage (44 * 0.20 = 8.8)
+        room.submit_input(1, {1, 0.0f, 0.0f, InputFlags::kShoot, 0.0f});
+        room.tick(1.0f / 60.0f);
+        const float hp_after_idf = find_entity(room.build_snapshot_for(1), spear_id)->health;
+        const float idf_dealt = hp_before - hp_after_idf;
+        REQUIRE(idf_dealt > 0.0f);
+        REQUIRE(idf_dealt < 12.0f);
+
+        // Scout shoots frontal guard -> pierces guard for full ~75 damage!
+        room.submit_input(2, {1, 0.0f, 0.0f, InputFlags::kShoot, 0.0f});
+        room.tick(1.0f / 60.0f);
+        const float hp_after_scout = find_entity(room.build_snapshot_for(2), spear_id)->health;
+        const float scout_dealt = hp_after_idf - hp_after_scout;
+        REQUIRE(scout_dealt > 60.0f);
+    }
+
+    SECTION("Smoke clouds stun infected and acid puddles damage soldiers") {
+        MatchRoom room(2003, GameMode::ClearTheZone, *map, 33, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Runner", "idf", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+
+        room.set_player_position_for_test(1, {1000.0f, 950.0f, 0.0f}, true);
+        const auto z_id = room.spawn_enemy_at("zombie", {1400.0f, 950.0f, 0.0f}, false, true);
+
+        room.spawn_hazard_zone(NetHazardKind::SmokeCloud, 1400.0f, 950.0f, 150.0f, 60.0f, 5.0f, 0.0f);
+        room.spawn_hazard_zone(NetHazardKind::AcidPuddle, 1000.0f, 950.0f, 80.0f, 40.0f, 5.0f, 20.0f);
+
+        for (int i = 0; i < 30; ++i) {
+            room.tick(1.0f / 60.0f);
+        }
+
+        const auto snap = room.build_snapshot_for(1);
+        const auto* z = find_entity(snap, z_id);
+        const auto* p1 = find_player(snap, 1);
+        REQUIRE(z != nullptr);
+        REQUIRE(z->smoke_stunned);
+        REQUIRE(p1 != nullptr);
+        REQUIRE(p1->health < 95.0f);
+    }
+
+    SECTION("Startled Witch screams and summons horde reinforcements") {
+        MatchRoom room(2004, GameMode::ClearTheZone, *map, 44, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Scout", "scout", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+
+        room.set_player_position_for_test(1, {1000.0f, 950.0f, 0.0f}, true);
+        room.spawn_enemy_at("witch", {1120.0f, 950.0f, 0.0f}, false, false);
+
+        const std::size_t before_count = room.build_snapshot_for(1).entities.size();
+        room.tick(0.05f);
+        room.tick(0.05f);
+
+        const auto events = room.drain_combat_events();
+        bool screamed = false;
+        for (const auto& ev : events) {
+            if (ev.kind == CombatEventKind::WitchScream) screamed = true;
+        }
+        REQUIRE(screamed);
+        REQUIRE(room.build_snapshot_for(1).entities.size() > before_count);
+    }
+
+    SECTION("Headshot alignment deals 2x double damage and repeated kicks keep kicking") {
+        MatchRoom room(2005, GameMode::ClearTheZone, *map, 55, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "IDF", "idf", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+
+        // Enemy stands +38px lower on road so IDF's horizontal shot slices across enemy's head
+        room.set_player_position_for_test(1, {1000.0f, 940.0f, 0.0f}, true);
+        const auto witch_id = room.spawn_enemy_at("witch", {1200.0f, 978.0f, 0.0f}, false, false);
+        const float hp_before = find_entity(room.build_snapshot_for(1), witch_id)->health;
+
+        room.submit_input(1, {1, 0.0f, 0.0f, InputFlags::kShoot, 0.0f});
+        room.tick(1.0f / 60.0f);
+        const float hp_after = find_entity(room.build_snapshot_for(1), witch_id)->health;
+        // IDF base damage 44 * 2.0 headshot = 88!
+        REQUIRE((hp_before - hp_after) == Catch::Approx(88.0f));
+
+        // Holding/repeating kShove over 1.0s fires multiple consecutive kicks (cooldown 0.35s)
+        room.drain_combat_events();
+        room.submit_input(1, {2, 0.0f, 0.0f, InputFlags::kShove, 0.0f});
+        int shove_events = 0;
+        for (int i = 0; i < 65; ++i) {
+            room.tick(1.0f / 60.0f);
+            for (const auto& ev : room.drain_combat_events()) {
+                if (ev.kind == CombatEventKind::Shove) ++shove_events;
+            }
+        }
+        REQUIRE(shove_events >= 2);
+    }
+
+    SECTION("Corner-wedged zombie still lands melee attacks instead of running in place") {
+        MatchRoom room(2006, GameMode::ClearTheZone, *map, 66, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Tank", "idf", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+
+        room.set_player_position_for_test(1, {1000.0f, 1020.0f, 0.0f}, true);
+        const auto zid = room.spawn_enemy_at("zombie", {1046.0f, 995.0f, 0.0f}, false, true);
+
+        const float hp_before = find_player(room.build_snapshot_for(1), 1)->health;
+        for (int i = 0; i < 30; ++i) {
+            room.tick(1.0f / 60.0f);
+        }
+        const float hp_after = find_player(room.build_snapshot_for(1), 1)->health;
+        REQUIRE(hp_after < hp_before);
+
+        // Kicking deals melee damage, shoves far back, and keeps zombie grounded (no flying!)
+        const float z_hp0 = find_entity(room.build_snapshot_for(1), zid)->health;
+        const float z_x0 = find_entity(room.build_snapshot_for(1), zid)->pos.x;
+        room.submit_input(1, {1, 0.0f, 0.0f, InputFlags::kShove, 0.0f});
+        for (int i = 0; i < 30; ++i) {
+            room.tick(1.0f / 60.0f);
+            REQUIRE(find_entity(room.build_snapshot_for(1), zid)->pos.z == Catch::Approx(0.0f));
+        }
+        const auto* z_after = find_entity(room.build_snapshot_for(1), zid);
+        REQUIRE(z_after->health < z_hp0);
+        REQUIRE(z_after->pos.x > z_x0 + 70.0f);
+    }
+
+    SECTION("Bullet tracer target_x matches exact weapon max_range for Scout, P90, and IDF") {
+        struct Case {
+            const char* soldier_id;
+            const char* weapon_id;
+        };
+        const Case cases[] = {
+            {"scout", "scout_rifle"},
+            {"p90", "p90_smg"},
+            {"idf", "idf_rifle"},
+        };
+        for (const auto& c : cases) {
+            const WeaponDef* wdef = registry.find_weapon(c.weapon_id);
+            REQUIRE(wdef != nullptr);
+
+            MatchRoom room(2007, GameMode::ClearTheZone, *map, 77, registry);
+            std::string err;
+            REQUIRE(room.add_player(1, "Tester", c.soldier_id, err));
+            REQUIRE(room.start_match(err));
+            room.clear_enemies_for_test();
+
+            room.set_player_position_for_test(1, {500.0f, 960.0f, 0.0f}, true);
+            room.drain_combat_events();
+            room.submit_input(1, {1, 0.0f, 0.0f, InputFlags::kShoot, 0.0f});
+            room.tick(1.0f / 60.0f);
+
+            bool found_shot = false;
+            for (const auto& ev : room.drain_combat_events()) {
+                if (ev.kind == CombatEventKind::Shot) {
+                    found_shot = true;
+                    REQUIRE(ev.target_x == Catch::Approx(500.0f + wdef->max_range));
+                }
+            }
+            REQUIRE(found_shot);
+        }
+    }
+}
+
+TEST_CASE("Server-validated Developer/QA cheats and guaranteed Witch encounters work cleanly", "[server][cheats]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+    const MapDef* map = registry.find_map("war_street_arena");
+    REQUIRE(map != nullptr);
+    const EnemyDef* witch_def = registry.find_enemy("witch");
+    REQUIRE(witch_def != nullptr);
+
+    SECTION("Clear the Zone spawns a longer roster with at least one guaranteed Witch") {
+        MatchRoom room(2101, GameMode::ClearTheZone, *map, 101, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Alpha", "idf", err));
+        REQUIRE(room.start_match(err));
+
+        const auto snap = room.build_snapshot_for(1);
+        int enemies = 0;
+        int witches = 0;
+        for (const auto& e : snap.entities) {
+            if (e.kind == NetEntityKind::Enemy) {
+                ++enemies;
+                if (e.content_id == witch_def->runtime_id) ++witches;
+            }
+        }
+        REQUIRE(enemies >= 30);
+        REQUIRE(witches >= 1);
+    }
+
+    SECTION("MatchRoom cheats toggle God Mode, Infinite Ammo, HP=1, Spawn Witch, and Kill All") {
+        MatchRoom room(2102, GameMode::ClearTheZone, *map, 202, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "QA", "idf", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+        REQUIRE_FALSE(room.cheats_used());
+
+        // Set HP = 1
+        REQUIRE(room.apply_cheat(1, {CheatAction::SetHealthOne, "", 0}, err));
+        REQUIRE(room.cheats_used());
+        REQUIRE(find_player(room.build_snapshot_for(1), 1)->health == Catch::Approx(1.0f));
+
+        // Toggle God Mode -> incoming damage is completely ignored
+        REQUIRE(room.apply_cheat(1, {CheatAction::ToggleGodMode, "", 0}, err));
+        REQUIRE(room.god_mode_active());
+        room.damage_player_for_test(1, 50.0f);
+        REQUIRE(find_player(room.build_snapshot_for(1), 1)->health == Catch::Approx(1.0f));
+        REQUIRE_FALSE(find_player(room.build_snapshot_for(1), 1)->downed);
+
+        // Heal Full restores full health
+        REQUIRE(room.apply_cheat(1, {CheatAction::HealFull, "", 0}, err));
+        REQUIRE(find_player(room.build_snapshot_for(1), 1)->health ==
+                Catch::Approx(find_player(room.build_snapshot_for(1), 1)->max_health));
+
+        // Toggle Infinite Ammo -> shooting never depletes magazine
+        REQUIRE(room.apply_cheat(1, {CheatAction::ToggleInfiniteAmmo, "", 0}, err));
+        const auto mag_before = find_player(room.build_snapshot_for(1), 1)->mag_ammo;
+        room.submit_input(1, {1, 0.0f, 0.0f, InputFlags::kShoot, 0.0f});
+        room.tick(1.0f / 60.0f);
+        REQUIRE(find_player(room.build_snapshot_for(1), 1)->mag_ammo == mag_before);
+
+        // Spawn Witch ahead -> appears in snapshot
+        REQUIRE(room.apply_cheat(1, {CheatAction::SpawnEnemy, "witch", 0}, err));
+        bool found_witch = false;
+        for (const auto& e : room.build_snapshot_for(1).entities) {
+            if (e.kind == NetEntityKind::Enemy && e.content_id == witch_def->runtime_id) {
+                found_witch = true;
+            }
+        }
+        REQUIRE(found_witch);
+
+        // Reject unknown enemy id cleanly
+        REQUIRE_FALSE(room.apply_cheat(1, {CheatAction::SpawnEnemy, "does_not_exist", 0}, err));
+
+        // Kill All Infected triggers Clear the Zone victory once match is underway
+        for (int i = 0; i < 6; ++i) {
+            room.tick(1.0f / 60.0f);
+        }
+        REQUIRE(room.apply_cheat(1, {CheatAction::KillAllEnemies, "", 0}, err));
+        REQUIRE(room.match_over());
+        REQUIRE(room.victory());
+    }
+}
