@@ -1,0 +1,47 @@
+master_volume: 0.80
+music_volume: 0.55
+sfx_volume: 0.90
+max_simultaneous_sfx: 16
+default_sfx_cooldown_sec: 0.05
+
+# Add more tracks to media/music/ and list them under any playlist context.
+# bg-music.mp3 is an initial example/placeholder track.
+playlists:
+  menu:
+    - media/bg-music.mp3
+  default:
+    - media/bg-music.mp3
+  combat_calm:
+    - media/bg-music.mp3
+  combat_horde:
+    - media/bg-music.mp3
+  extraction_finale:
+    - media/bg-music.mp3
+
+# Procedural placeholder WAV SFX pack (drop in custom WAV/OGG/MP3 files anytime!)
+sfx:
+  idf_shot: media/sfx/shot_rifle.wav
+  p90_shot: media/sfx/shot_smg.wav
+  scout_shot: media/sfx/shot_sniper.wav
+  pistol_shot: media/sfx/shot_pistol.wav
+  shot_rifle: media/sfx/shot_rifle.wav
+  shot_smg: media/sfx/shot_smg.wav
+  shot_sniper: media/sfx/shot_sniper.wav
+  shot_pistol: media/sfx/shot_pistol.wav
+  rifle_reload: media/sfx/reload.wav
+  smg_reload: media/sfx/reload.wav
+  sniper_reload: media/sfx/reload.wav
+  pistol_reload: media/sfx/reload.wav
+  reload: media/sfx/reload.wav
+  hit: media/sfx/hit.wav
+  headshot: media/sfx/headshot.wav
+  shove: media/sfx/shove.wav
+  explosion: media/sfx/explosion.wav
+  smoke_pop: media/sfx/smoke_pop.wav
+  witch_scream: media/sfx/witch_scream.wav
+  venom_spit: media/sfx/venom_spit.wav
+  guard_block: media/sfx/guard_block.wav
+  downed: media/sfx/downed.wav
+  revive_heal: media/sfx/revive_heal.wav
+  pickup: media/sfx/pickup.wav
+  extraction: media/sfx/extraction.wav

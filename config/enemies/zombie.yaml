@@ -1,0 +1,18 @@
+id: zombie
+display_name: Common Infected
+sprite_dir: media/characters/Zombie
+behavior_profile: melee_chaser
+is_special: false
+max_health: 55.0
+walk_speed: 85.0
+run_speed: 170.0
+damage: 9.0
+attack_range: 42.0
+sight_radius: 460.0
+footprint_half_w: 18.0
+footprint_half_d: 11.0
+height: 92.0
+director_cost: 1
+params:
+  run_chance: 0.45
+  jump_chance: 0.20

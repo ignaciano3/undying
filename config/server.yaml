@@ -1,0 +1,7 @@
+port: 7777
+max_clients: 32
+max_matches: 8
+tick_rate_hz: 60
+snapshot_rate_hz: 25
+enable_cheats: true
+persistence_dir: data

@@ -1,0 +1,72 @@
+id: war_street_arena
+display_name: Ruined Boulevard
+theme_dir: media/backgrounds/War1
+music_playlist: default
+width: 5760.0
+road_y_min: 905.0
+road_y_max: 1055.0
+circular_wrap: false
+layers:
+  - bright: media/backgrounds/War1/Bright/sky.png
+    pale: media/backgrounds/War1/Pale/sky.png
+    scroll_factor: 0.00
+    foreground: false
+  - bright: media/backgrounds/War1/Bright/sun.png
+    pale: media/backgrounds/War1/Pale/sun.png
+    scroll_factor: 0.02
+    foreground: false
+  - bright: media/backgrounds/War1/Bright/ruins.png
+    pale: media/backgrounds/War1/Pale/ruins.png
+    scroll_factor: 0.14
+    foreground: false
+  - bright: media/backgrounds/War1/Bright/house3.png
+    pale: media/backgrounds/War1/Pale/house3.png
+    scroll_factor: 0.30
+    foreground: false
+  - bright: media/backgrounds/War1/Bright/houses2.png
+    pale: media/backgrounds/War1/Pale/houses2.png
+    scroll_factor: 0.52
+    foreground: false
+  - bright: media/backgrounds/War1/Bright/houses1.png
+    pale: media/backgrounds/War1/Pale/houses1.png
+    scroll_factor: 0.72
+    foreground: false
+  - bright: media/backgrounds/War1/Bright/fence.png
+    pale: media/backgrounds/War1/Pale/fence.png
+    scroll_factor: 0.88
+    foreground: false
+  - bright: media/backgrounds/War1/Bright/road.png
+    pale: media/backgrounds/War1/Pale/road.png
+    scroll_factor: 1.00
+    foreground: false
+obstacles:
+  - kind: crater1
+    x: 820.0
+    y: 985.0
+    half_w: 88.0
+    half_d: 26.0
+    blocks_bullets: false
+  - kind: crater2
+    x: 1840.0
+    y: 945.0
+    half_w: 96.0
+    half_d: 28.0
+    blocks_bullets: false
+  - kind: crater3
+    x: 2860.0
+    y: 1015.0
+    half_w: 84.0
+    half_d: 24.0
+    blocks_bullets: false
+  - kind: crater1
+    x: 3920.0
+    y: 960.0
+    half_w: 88.0
+    half_d: 26.0
+    blocks_bullets: false
+  - kind: crater2
+    x: 4860.0
+    y: 1005.0
+    half_w: 92.0
+    half_d: 26.0
+    blocks_bullets: false

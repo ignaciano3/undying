@@ -1,0 +1,16 @@
+id: p90
+display_name: P90 Support
+sprite_dir: media/characters/P90
+max_health: 100.0
+walk_speed: 240.0
+sprint_speed: 460.0
+footprint_half_w: 20.0
+footprint_half_d: 12.0
+height: 96.0
+primary_weapon: p90_smg
+sidearm_weapon: sidearm_pistol
+signature_skill: airstrike
+starting_frag_grenades: 0
+starting_smoke_grenades: 0
+max_grenades: 0
+skill_cooldown_sec: 28.0

@@ -1,0 +1,7 @@
+window_width: 1920
+window_height: 1080
+fullscreen: false
+vsync: true
+last_server_host: 127.0.0.1
+last_server_port: 7777
+player_name: Survivor

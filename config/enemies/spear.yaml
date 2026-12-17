@@ -1,0 +1,19 @@
+id: spear
+display_name: Spear
+sprite_dir: media/characters/Spear
+behavior_profile: frontal_guard_charger
+is_special: true
+max_health: 135.0
+walk_speed: 100.0
+run_speed: 215.0
+damage: 18.0
+attack_range: 78.0
+sight_radius: 500.0
+footprint_half_w: 20.0
+footprint_half_d: 12.0
+height: 96.0
+director_cost: 5
+params:
+  frontal_block_multiplier: 0.20
+  charge_telegraph_sec: 0.55
+  charge_cooldown_sec: 6.0

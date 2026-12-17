@@ -1,0 +1,19 @@
+id: witch
+display_name: Witch
+sprite_dir: media/characters/Witch
+behavior_profile: scream_summoner
+is_special: true
+max_health: 160.0
+walk_speed: 75.0
+run_speed: 245.0
+damage: 28.0
+attack_range: 46.0
+sight_radius: 260.0
+footprint_half_w: 18.0
+footprint_half_d: 11.0
+height: 92.0
+director_cost: 6
+params:
+  startle_radius: 170.0
+  scream_horde_size: 8
+  scream_cooldown_sec: 14.0

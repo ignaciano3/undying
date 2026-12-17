@@ -1,0 +1,78 @@
+id: war_night_arena
+display_name: Moonlit Ruins
+theme_dir: media/backgrounds/War4
+music_playlist: default
+width: 5760.0
+road_y_min: 905.0
+road_y_max: 1055.0
+circular_wrap: false
+layers:
+  - bright: media/backgrounds/War4/Bright/sky.png
+    pale: media/backgrounds/War4/Pale/sky.png
+    scroll_factor: 0.00
+    foreground: false
+  - bright: media/backgrounds/War4/Bright/moon.png
+    pale: media/backgrounds/War4/Pale/moon.png
+    scroll_factor: 0.02
+    foreground: false
+  - bright: media/backgrounds/War4/Bright/houses4.png
+    pale: media/backgrounds/War4/Pale/houses4.png
+    scroll_factor: 0.12
+    foreground: false
+  - bright: media/backgrounds/War4/Bright/houses3.png
+    pale: media/backgrounds/War4/Pale/houses3.png
+    scroll_factor: 0.28
+    foreground: false
+  - bright: media/backgrounds/War4/Bright/houses2.png
+    pale: media/backgrounds/War4/Pale/houses2.png
+    scroll_factor: 0.50
+    foreground: false
+  - bright: media/backgrounds/War4/Bright/houses1.png
+    pale: media/backgrounds/War4/Pale/houses1.png
+    scroll_factor: 0.72
+    foreground: false
+  - bright: media/backgrounds/War4/Bright/wall.png
+    pale: media/backgrounds/War4/Pale/wall.png
+    scroll_factor: 0.88
+    foreground: false
+  - bright: media/backgrounds/War4/Bright/road.png
+    pale: media/backgrounds/War4/Pale/road.png
+    scroll_factor: 1.00
+    foreground: false
+obstacles:
+  - kind: wheels
+    x: 920.0
+    y: 965.0
+    half_w: 62.0
+    half_d: 22.0
+    blocks_bullets: true
+  - kind: wheels_flat
+    x: 1960.0
+    y: 1020.0
+    half_w: 58.0
+    half_d: 20.0
+    blocks_bullets: true
+  - kind: wheels_stack
+    x: 2220.0
+    y: 950.0
+    half_w: 62.0
+    half_d: 22.0
+    blocks_bullets: true
+  - kind: wheels3
+    x: 2940.0
+    y: 945.0
+    half_w: 58.0
+    half_d: 20.0
+    blocks_bullets: true
+  - kind: wheels
+    x: 4050.0
+    y: 990.0
+    half_w: 62.0
+    half_d: 22.0
+    blocks_bullets: true
+  - kind: wheels3
+    x: 4920.0
+    y: 955.0
+    half_w: 58.0
+    half_d: 20.0
+    blocks_bullets: true

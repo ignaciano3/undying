@@ -1,0 +1,21 @@
+id: cratered_road
+role: street
+theme_dir: media/backgrounds/War2
+mood: Bright
+width: 1920.0
+road_y_min: 905.0
+road_y_max: 1055.0
+loot_anchor_count: 2
+obstacles:
+  - kind: cracks1
+    x: 640.0
+    y: 955.0
+    half_w: 72.0
+    half_d: 24.0
+    blocks_bullets: false
+  - kind: cracks2
+    x: 1380.0
+    y: 1010.0
+    half_w: 76.0
+    half_d: 26.0
+    blocks_bullets: false

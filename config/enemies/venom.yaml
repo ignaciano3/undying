@@ -1,0 +1,23 @@
+id: venom
+display_name: Venom
+sprite_dir: media/characters/Venom
+behavior_profile: corrosive_spitter
+is_special: true
+max_health: 105.0
+walk_speed: 95.0
+run_speed: 165.0
+damage: 14.0
+attack_range: 420.0
+sight_radius: 580.0
+footprint_half_w: 18.0
+footprint_half_d: 11.0
+height: 94.0
+director_cost: 5
+params:
+  spray_range: 140.0
+  spray_dps: 18.0
+  spit_cooldown_sec: 5.0
+  puddle_duration_sec: 6.0
+  puddle_dps: 12.0
+  puddle_radius_x: 68.0
+  puddle_radius_y: 34.0
