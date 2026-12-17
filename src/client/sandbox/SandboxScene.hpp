@@ -63,8 +63,8 @@ private:
         Vec3 pos{};
         Vec3 vel{};
         bool is_airstrike = false;
-        float blast_rx = 150.0f;
-        float blast_ry = 62.0f;
+        float blast_rx = 220.0f;
+        float blast_ry = 95.0f;
         float damage = 65.0f;
     };
 

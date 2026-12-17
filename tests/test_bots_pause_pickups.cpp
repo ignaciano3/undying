@@ -551,7 +551,7 @@ TEST_CASE("AI soldiers use grenades and airstrikes on clusters while respecting 
     const MapDef* map = registry.find_map("war_street_arena");
     REQUIRE(map != nullptr);
 
-    SECTION("IDF bot throws Frag Grenade at an enemy cluster when teammates are clear") {
+    SECTION("IDF bot requires > 5 enemies for Frag Grenade and hits the enlarged blast radius") {
         MatchRoom room(7006, GameMode::ClearTheZone, *map, 706, registry);
         std::string err;
         REQUIRE(room.add_player(1, "Lead", "idf", err));
@@ -565,18 +565,31 @@ TEST_CASE("AI soldiers use grenades and airstrikes on clusters while respecting 
             room.tick(1.0f / 60.0f); // Elapse initial bot_ability_cooldown
         }
 
-        room.set_player_position_for_test(1, {820.0f, 950.0f, 0.0f}, true);
+        room.set_player_position_for_test(1, {1090.0f, 980.0f, 0.0f}, true);
         room.set_player_position_for_test(bot_id, {1000.0f, 950.0f, 0.0f}, true);
-        for (int i = 0; i < 4; ++i) {
-            room.spawn_enemy_at("zombie", {1330.0f + static_cast<float>(i) * 14.0f, 950.0f, 0.0f}, false, true);
+        for (int i = 0; i < 5; ++i) {
+            room.spawn_enemy_at("zombie", {1540.0f + static_cast<float>(i) * 14.0f, 950.0f, 0.0f}, false, false);
         }
+
+        // Exactly 5 enemies -> bot holds its Frag Grenade
+        for (int i = 0; i < 10; ++i) {
+            room.tick(1.0f / 60.0f);
+        }
+        REQUIRE(find_player(room.build_snapshot_for(1), bot_id)->frag_grenades == 2);
+
+        // Add a 6th zombie wide in Y (+75px, outside old 62px ry, inside new 95px ry) -> bot throws Frag
+        const std::uint32_t wide_zid = room.spawn_enemy_at("zombie", {1560.0f, 1025.0f, 0.0f}, false, false);
+        const float wide_hp_before = find_entity(room.build_snapshot_for(1), wide_zid)->health;
 
         for (int i = 0; i < 120; ++i) {
             room.tick(1.0f / 60.0f);
         }
-        const auto* bot = find_player(room.build_snapshot_for(1), bot_id);
+        const auto snap = room.build_snapshot_for(1);
+        const auto* bot = find_player(snap, bot_id);
         REQUIRE(bot != nullptr);
         REQUIRE(bot->frag_grenades < 2);
+        const auto* wide_z = find_entity(snap, wide_zid);
+        REQUIRE((wide_z == nullptr || !wide_z->alive || wide_z->health < wide_hp_before));
     }
 
     SECTION("IDF bot withholds Frag Grenade when a human teammate is inside the blast zone") {
@@ -596,8 +609,8 @@ TEST_CASE("AI soldiers use grenades and airstrikes on clusters while respecting 
 
         room.set_player_position_for_test(bot_id, {1000.0f, 950.0f, 0.0f}, true);
         room.set_player_position_for_test(1, {1345.0f, 950.0f, 0.0f}, true);
-        for (int i = 0; i < 4; ++i) {
-            room.spawn_enemy_at("zombie", {1330.0f + static_cast<float>(i) * 14.0f, 950.0f, 0.0f}, false, true);
+        for (int i = 0; i < 6; ++i) {
+            room.spawn_enemy_at("zombie", {1330.0f + static_cast<float>(i) * 12.0f, 950.0f, 0.0f}, false, true);
         }
 
         for (int i = 0; i < 90; ++i) {
@@ -608,7 +621,7 @@ TEST_CASE("AI soldiers use grenades and airstrikes on clusters while respecting 
         REQUIRE(bot->frag_grenades == 2);
     }
 
-    SECTION("P90 bot calls Airstrike on a dense enemy group while squad is safely grouped") {
+    SECTION("P90 bot calls Airstrike only when > 12 enemies are targeted and squad is safe") {
         MatchRoom room(7008, GameMode::ClearTheZone, *map, 708, registry);
         std::string err;
         REQUIRE(room.add_player(1, "Lead", "idf", err));
@@ -623,10 +636,22 @@ TEST_CASE("AI soldiers use grenades and airstrikes on clusters while respecting 
         }
 
         room.set_player_position_for_test(1, {1000.0f, 950.0f, 0.0f}, true);
-        room.set_player_position_for_test(p90_id, {1030.0f, 950.0f, 0.0f}, true);
-        for (int i = 0; i < 5; ++i) {
-            room.spawn_enemy_at("zombie", {1460.0f + static_cast<float>(i) * 16.0f, 985.0f, 0.0f}, false, false);
+        room.set_player_position_for_test(p90_id, {910.0f, 920.0f, 0.0f}, true);
+        for (int i = 0; i < 12; ++i) {
+            room.spawn_enemy_at(
+                "zombie",
+                {1620.0f + static_cast<float>(i % 4) * 16.0f, 818.0f + static_cast<float>(i / 4) * 12.0f, 0.0f},
+                false, false);
         }
+
+        // Exactly 12 enemies -> P90 holds airstrike
+        for (int i = 0; i < 15; ++i) {
+            room.tick(1.0f / 60.0f);
+        }
+        REQUIRE(find_player(room.build_snapshot_for(1), p90_id)->skill_cooldown == Catch::Approx(0.0f));
+
+        // 13th enemy (> 12) -> P90 triggers airstrike
+        room.spawn_enemy_at("zombie", {1660.0f, 830.0f, 0.0f}, false, false);
 
         bool saw_airstrike = false;
         for (int i = 0; i < 120; ++i) {

@@ -144,6 +144,8 @@ private:
         float nav_detour_y = 0.0f;
         float nav_detour_timer = 0.0f;
         float nav_stuck_timer = 0.0f;
+        float flank_y_offset = 0.0f;
+        float bot_ability_cooldown = 0.0f;
 
         FootprintBox footprint() const noexcept { return FootprintBox{pos, half_w, half_d, height}; }
     };
@@ -153,8 +155,8 @@ private:
         net::NetProjectileKind kind = net::NetProjectileKind::FragGrenade;
         Vec3 pos{};
         Vec3 vel{};
-        float blast_rx = 150.0f;
-        float blast_ry = 62.0f;
+        float blast_rx = 220.0f;
+        float blast_ry = 95.0f;
         float damage = 65.0f;
         float hazard_duration = 0.0f;
         float hazard_dps = 0.0f;
@@ -228,6 +230,9 @@ private:
 
     void apply_soldier_motion(SimActor& actor, float mx, float my, bool sprinting, float dt, float depth_ratio);
     void update_bot_ai(SimActor& bot, float dt, float depth_ratio);
+    bool try_bot_use_ability(SimActor& bot, SimActor* primary_target);
+    bool try_bot_smoke_for_revive(SimActor& bot, const SimActor& downed_ally);
+    float pick_offlane_y(float target_y, float preferred_offset) const noexcept;
     void update_enemy_ai(SimActor& enemy, float dt);
     void update_hazards(float dt);
     void cleanup_expired_corpses(float dt);

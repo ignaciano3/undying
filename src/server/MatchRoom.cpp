@@ -17,6 +17,28 @@ float enemy_param(const EnemyDef& def, const char* key, float fallback) noexcept
     return fallback;
 }
 
+float estimate_grenade_distance(float charge_ratio) noexcept {
+    const float c = std::clamp(charge_ratio, 0.0f, 1.0f);
+    const float vx = 240.0f + c * 460.0f;
+    const float vz = 360.0f + c * 220.0f;
+    const float t = (vz + std::sqrt(vz * vz + 2.0f * kGravityZ * 68.0f)) / kGravityZ;
+    return 24.0f + vx * t;
+}
+
+float solve_grenade_charge_for_distance(float target_abs_dx) noexcept {
+    float lo = 0.0f;
+    float hi = 1.0f;
+    for (int i = 0; i < 8; ++i) {
+        const float mid = 0.5f * (lo + hi);
+        if (estimate_grenade_distance(mid) < target_abs_dx) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    return 0.5f * (lo + hi);
+}
+
 } // namespace
 
 MatchRoom::MatchRoom(std::uint32_t match_id, net::GameMode mode, const MapDef& map, std::uint32_t seed,
@@ -354,6 +376,22 @@ std::uint32_t MatchRoom::spawn_enemy_at(std::string_view enemy_id, Vec3 pos, boo
     enemy.alerted = alerted;
     enemy.special_cooldown = 1.5f;
 
+    const std::uint32_t h = enemy.entity_id * 2654435761u ^ seed_;
+    const float sign = ((enemy.entity_id % 2u) == 0u) ? 1.0f : -1.0f;
+    const float frac = static_cast<float>((h >> 8) % 100u) / 100.0f;
+    if (edef->behavior_profile == "leap_pinner") {
+        enemy.flank_y_offset = sign * (62.0f + 26.0f * frac);
+    } else if (edef->behavior_profile == "corrosive_spitter") {
+        enemy.flank_y_offset = sign * (58.0f + 28.0f * frac);
+    } else if (edef->behavior_profile == "scream_summoner") {
+        enemy.flank_y_offset = sign * (56.0f + 28.0f * frac);
+    } else if (edef->behavior_profile == "frontal_guard_charger") {
+        enemy.flank_y_offset = sign * (18.0f + 16.0f * frac);
+    } else {
+        constexpr float kCommonSlots[5] = {-62.0f, 58.0f, -34.0f, 36.0f, 0.0f};
+        enemy.flank_y_offset = kCommonSlots[enemy.entity_id % 5u] + (frac - 0.5f) * 14.0f;
+    }
+
     const std::uint32_t id = enemy.entity_id;
     actors_.push_back(std::move(enemy));
     return id;
@@ -435,6 +473,7 @@ void MatchRoom::spawn_initial_entities() {
         actor.frag_grenades = sdef->starting_frag_grenades;
         actor.smoke_grenades = sdef->starting_smoke_grenades;
         actor.selected_smoke = (actor.frag_grenades == 0 && actor.smoke_grenades > 0);
+        actor.bot_ability_cooldown = actor.is_bot ? (2.0f + static_cast<float>(i) * 1.5f) : 0.0f;
         actors_.push_back(std::move(actor));
     }
 
@@ -1029,7 +1068,7 @@ void MatchRoom::compute_ai_steering(SimActor& actor, float dx_target, float dy_t
     actor.nav_detour_timer = std::max(0.0f, actor.nav_detour_timer - dt);
 
     float mx = (std::abs(dx_target) > 4.0f) ? (dx_target > 0.0f ? 1.0f : -1.0f) : 0.0f;
-    float my = (std::abs(dy_target) > 4.0f) ? (dy_target > 0.0f ? 1.0f : -1.0f) : 0.0f;
+    float my = (std::abs(dy_target) > 4.0f) ? std::clamp(dy_target / 28.0f, -1.0f, 1.0f) : 0.0f;
 
     auto rel_x_to = [&](float target_x) -> float {
         return active_map_.circular_wrap ? wrapped_delta_x(actor.pos.x, target_x, active_map_.width)
@@ -1188,6 +1227,10 @@ void MatchRoom::apply_soft_separation(float dt) {
                 } else {
                     push_x += sx;
                 }
+            } else if (a.kind == net::NetEntityKind::Enemy && a.nav_detour_timer <= 0.0f &&
+                       std::abs(dx) < min_x + 36.0f && std::abs(dy) < min_y + 14.0f) {
+                const float sy = (dy != 0.0f) ? (dy > 0.0f ? 1.0f : -1.0f) : ((a.entity_id % 2 == 0) ? 1.0f : -1.0f);
+                push_y += 0.55f * sy;
             }
         }
 
@@ -1597,16 +1640,26 @@ void MatchRoom::update_campaign_extraction(float dt) {
     }
 }
 
+float MatchRoom::pick_offlane_y(float target_y, float preferred_offset) const noexcept {
+    float candidate = std::clamp(target_y + preferred_offset, active_map_.road_y_min, active_map_.road_y_max);
+    if (std::abs(preferred_offset) >= 40.0f && std::abs(candidate - target_y) < 32.0f) {
+        candidate = std::clamp(target_y - preferred_offset, active_map_.road_y_min, active_map_.road_y_max);
+    }
+    return candidate;
+}
+
 void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
     enemy.attack_cooldown = std::max(0.0f, enemy.attack_cooldown - dt);
     enemy.special_cooldown = std::max(0.0f, enemy.special_cooldown - dt);
     enemy.smoke_stun_timer = std::max(0.0f, enemy.smoke_stun_timer - dt);
 
-    // Knockback & vertical Z physics (fast knockback slides past clustered enemies cleanly)
-    if (std::abs(enemy.vel.x) > 1.0f) {
+    // Knockback, airborne leap velocity, and vertical Z physics
+    if (std::abs(enemy.vel.x) > 1.0f || std::abs(enemy.vel.y) > 1.0f) {
         const bool sliding_knockback = std::abs(enemy.vel.x) > 160.0f;
-        move_actor_with_collisions(enemy, enemy.vel.x * dt, 0.0f, enemy.leaping || sliding_knockback);
-        enemy.vel.x *= std::exp((enemy.leaping ? -1.4f : -6.2f) * dt);
+        move_actor_with_collisions(enemy, enemy.vel.x * dt, enemy.vel.y * dt, enemy.leaping || sliding_knockback);
+        const float drag = std::exp((enemy.leaping ? -1.4f : -6.2f) * dt);
+        enemy.vel.x *= drag;
+        enemy.vel.y *= drag;
     }
     if (enemy.pos.z > 0.0f || enemy.vel.z > 0.0f) {
         enemy.pos.z += enemy.vel.z * dt;
@@ -1614,6 +1667,7 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
         if (enemy.pos.z <= 0.0f) {
             enemy.pos.z = 0.0f;
             enemy.vel.z = 0.0f;
+            enemy.vel.y = 0.0f;
             enemy.leaping = false;
         }
     }
@@ -1727,7 +1781,7 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
 
     enemy.facing_right = (dx >= 0.0f);
 
-    // 4. Jumper crouch telegraph -> parabolic leap
+    // 4. Jumper crouch telegraph -> parabolic leap (supports diagonal side-lane pounces)
     if (edef->behavior_profile == "leap_pinner") {
         if (enemy.telegraph_timer > 0.0f) {
             enemy.telegraph_timer -= dt;
@@ -1735,16 +1789,19 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
             if (enemy.telegraph_timer <= 0.0f && !stunned) {
                 const float leap_z = enemy_param(*edef, "leap_velocity_z", 360.0f);
                 const float air_time = std::max(0.35f, (2.0f * leap_z) / kGravityZ);
+                const float effective_air_t = std::max(0.25f, (1.0f - std::exp(-1.4f * air_time)) / 1.4f);
                 enemy.leaping = true;
                 enemy.vel.z = leap_z;
-                enemy.vel.x = std::clamp(dx / air_time, -520.0f, 520.0f);
+                enemy.vel.x = std::clamp(dx / effective_air_t, -520.0f, 520.0f);
+                enemy.vel.y = std::clamp(dy / effective_air_t, -260.0f, 260.0f);
                 enemy.special_cooldown = enemy_param(*edef, "leap_cooldown_sec", 5.5f);
                 enemy.anim = net::NetAnimState::Jump;
             }
             return;
         }
-        if (!stunned && enemy.special_cooldown <= 0.0f && abs_dx >= 85.0f && abs_dx <= edef->attack_range &&
-            abs_dy <= 42.0f) {
+        const float dist_2d = std::hypot(dx, dy);
+        if (!stunned && enemy.special_cooldown <= 0.0f && dist_2d >= 85.0f && abs_dx <= edef->attack_range &&
+            abs_dy <= 145.0f) {
             enemy.telegraph_timer = enemy_param(*edef, "crouch_telegraph_sec", 0.65f);
             enemy.anim = net::NetAnimState::CrouchTelegraph;
             return;
@@ -1854,10 +1911,51 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
         return;
     }
 
-    // Chase target along X & depth Y with clearance-aware obstacle steering
+    // Chase target along X & depth Y with role-specific off-lane flanking & obstacle steering
     const float move_spd = (enemy.guarding || stunned) ? walk_spd : run_spd;
-    const float chase_dx = (abs_dx > melee_reach * 0.65f) ? dx : 0.0f;
-    const float chase_dy = (abs_dy > 6.0f) ? dy : 0.0f;
+    float chase_dx = (abs_dx > melee_reach * 0.65f) ? dx : 0.0f;
+    float desired_y = target->pos.y;
+
+    if (edef->behavior_profile == "leap_pinner") {
+        if (abs_dx <= 95.0f && enemy.special_cooldown > 1.5f) {
+            desired_y = target->pos.y;
+            chase_dx = (abs_dx > 42.0f) ? dx : 0.0f;
+        } else {
+            desired_y = pick_offlane_y(target->pos.y, enemy.flank_y_offset);
+            if (enemy.special_cooldown > 0.0f && abs_dx < 150.0f) {
+                chase_dx = 0.0f;
+            }
+        }
+    } else if (edef->behavior_profile == "corrosive_spitter") {
+        const float spray_range = enemy_param(*edef, "spray_range", 140.0f);
+        if (abs_dx > spray_range) {
+            desired_y = pick_offlane_y(target->pos.y, enemy.flank_y_offset);
+            if (abs_dx <= 360.0f && abs_dx >= 210.0f) {
+                chase_dx = 0.0f;
+            } else if (abs_dx < 210.0f && enemy.special_cooldown > 0.0f) {
+                chase_dx = -dx * 0.5f;
+            }
+        }
+    } else if (edef->behavior_profile == "scream_summoner") {
+        if (abs_dx > 130.0f) {
+            const float offlane_y = pick_offlane_y(target->pos.y, enemy.flank_y_offset);
+            const float flank_weight = std::clamp((abs_dx - 110.0f) / 110.0f, 0.0f, 1.0f);
+            desired_y = target->pos.y + (offlane_y - target->pos.y) * flank_weight;
+        }
+    } else if (edef->behavior_profile == "frontal_guard_charger") {
+        if (abs_dx > 260.0f) {
+            const float flank_weight = std::clamp((abs_dx - 260.0f) / 140.0f, 0.0f, 1.0f);
+            desired_y = std::clamp(target->pos.y + enemy.flank_y_offset * flank_weight, active_map_.road_y_min,
+                                   active_map_.road_y_max);
+        }
+    } else {
+        const float flank_weight = std::clamp((abs_dx - 95.0f) / 140.0f, 0.0f, 1.0f);
+        desired_y = std::clamp(target->pos.y + enemy.flank_y_offset * flank_weight, active_map_.road_y_min,
+                               active_map_.road_y_max);
+    }
+
+    const float dy_desired = desired_y - enemy.pos.y;
+    const float chase_dy = (std::abs(dy_desired) > 6.0f) ? dy_desired : 0.0f;
     float steer_mx = 0.0f;
     float steer_my = 0.0f;
     compute_ai_steering(enemy, chase_dx, chase_dy, move_spd, dt, depth_ratio, steer_mx, steer_my);
@@ -2039,7 +2137,247 @@ void MatchRoom::apply_soldier_motion(SimActor& actor, float mx, float my, bool s
     }
 }
 
+bool MatchRoom::try_bot_smoke_for_revive(SimActor& bot, const SimActor& downed_ally) {
+    if (bot.downed || bot.pinned_by_entity_id != 0 || bot.smoke_grenades <= 0 || bot.skill_cooldown > 0.0f ||
+        bot.bot_ability_cooldown > 0.0f || bot.action_lock_timer > 0.0f) {
+        return false;
+    }
+
+    auto delta_x = [&](float from_x, float to_x) -> float {
+        return active_map_.circular_wrap ? wrapped_delta_x(from_x, to_x, active_map_.width) : (to_x - from_x);
+    };
+
+    for (const auto& h : hazards_) {
+        if (h.kind != net::NetHazardKind::SmokeCloud) continue;
+        if (std::abs(delta_x(h.x, downed_ally.pos.x)) <= 160.0f && std::abs(h.y - downed_ally.pos.y) <= 70.0f) {
+            return false;
+        }
+    }
+
+    int nearby_enemies = 0;
+    for (const auto& e : actors_) {
+        if (e.kind != net::NetEntityKind::Enemy || !e.alive || e.smoke_stun_timer > 0.0f) continue;
+        const float edx = delta_x(downed_ally.pos.x, e.pos.x);
+        const float edy = e.pos.y - downed_ally.pos.y;
+        if (std::hypot(edx, edy) <= 260.0f) {
+            ++nearby_enemies;
+        }
+    }
+    if (nearby_enemies < 2) {
+        return false;
+    }
+
+    const float dx = delta_x(bot.pos.x, downed_ally.pos.x);
+    const float dy = downed_ally.pos.y - bot.pos.y;
+    const float abs_dx = std::abs(dx);
+    if (std::abs(dy) > 55.0f || abs_dx < 160.0f || abs_dx > 460.0f) {
+        return false;
+    }
+
+    bot.facing_right = (dx >= 0.0f);
+    bot.selected_smoke = true;
+    handle_soldier_throw(bot, solve_grenade_charge_for_distance(abs_dx));
+    bot.bot_ability_cooldown = 10.0f;
+    return true;
+}
+
+bool MatchRoom::try_bot_use_ability(SimActor& bot, SimActor* primary_target) {
+    if (bot.downed || bot.pinned_by_entity_id != 0 || bot.skill_cooldown > 0.0f ||
+        bot.bot_ability_cooldown > 0.0f || bot.action_lock_timer > 0.0f) {
+        return false;
+    }
+    const SoldierDef* sdef = registry_.find_soldier(bot.def_id);
+    if (!sdef) return false;
+
+    auto delta_x = [&](float from_x, float to_x) -> float {
+        return active_map_.circular_wrap ? wrapped_delta_x(from_x, to_x, active_map_.width) : (to_x - from_x);
+    };
+
+    if (sdef->signature_skill_id == "airstrike") {
+        struct DropZone {
+            float x = 0.0f;
+            float y = 0.0f;
+        };
+        std::vector<DropZone> zones;
+        zones.reserve(6);
+        for (int i = 0; i < 6; ++i) {
+            const float drop_x = std::clamp(bot.pos.x - 750.0f + static_cast<float>(i) * 300.0f,
+                                            100.0f, active_map_.width - 100.0f);
+            if (std::abs(drop_x - bot.pos.x) < 175.0f) continue;
+            const float drop_y = active_map_.road_y_min +
+                                 (active_map_.road_y_max - active_map_.road_y_min) *
+                                     (0.2f + 0.65f * static_cast<float>((i * 41) % 100) / 100.0f);
+            zones.push_back({drop_x, drop_y});
+        }
+        if (zones.empty()) return false;
+
+        // Friendly-fire safety: never call airstrike if any alive soldier is in a bomb's padded blast zone
+        for (const auto& s : actors_) {
+            if (s.kind != net::NetEntityKind::Soldier || !s.alive) continue;
+            for (const auto& z : zones) {
+                if (s.footprint().within_elliptical_aoe(z.x, z.y, 205.0f, 88.0f)) {
+                    return false;
+                }
+            }
+        }
+
+        int hit_enemies = 0;
+        for (const auto& e : actors_) {
+            if (e.kind != net::NetEntityKind::Enemy || !e.alive) continue;
+            for (const auto& z : zones) {
+                if (e.footprint().within_elliptical_aoe(z.x, z.y, 220.0f, 90.0f)) {
+                    ++hit_enemies;
+                    break;
+                }
+            }
+        }
+        if (hit_enemies > 12) {
+            handle_soldier_throw(bot, 0.5f);
+            bot.bot_ability_cooldown = 14.0f;
+            return true;
+        }
+        return false;
+    }
+
+    if (sdef->signature_skill_id == "grenade_kit") {
+        auto eval_cluster = [&](const SimActor& anchor, float rx, float ry, bool ignore_stunned,
+                                float& out_charge, float& out_dx, int& out_count, bool& out_special) {
+            const float dx = delta_x(bot.pos.x, anchor.pos.x);
+            const float abs_dx = std::abs(dx);
+            const float dy = std::abs(anchor.pos.y - bot.pos.y);
+            if (abs_dx < 185.0f || abs_dx > 650.0f || dy > std::min(ry, 85.0f)) {
+                out_count = 0;
+                return false;
+            }
+            const float charge = solve_grenade_charge_for_distance(abs_dx);
+            const float dir = (dx >= 0.0f) ? 1.0f : -1.0f;
+            float land_x = bot.pos.x + dir * estimate_grenade_distance(charge);
+            if (active_map_.circular_wrap) {
+                land_x = wrap_x(land_x, active_map_.width);
+            }
+            const float land_y = bot.pos.y;
+
+            int count = 0;
+            bool special = false;
+            for (const auto& e : actors_) {
+                if (e.kind != net::NetEntityKind::Enemy || !e.alive) continue;
+                if (ignore_stunned && e.smoke_stun_timer > 0.0f) continue;
+                const float ex = bot.pos.x + delta_x(bot.pos.x, e.pos.x);
+                const float local_land_x = bot.pos.x + delta_x(bot.pos.x, land_x);
+                const float ndx = (ex - local_land_x) / rx;
+                const float ndy = (e.pos.y - land_y) / ry;
+                if (ndx * ndx + ndy * ndy <= 1.0f) {
+                    ++count;
+                    const EnemyDef* edef = registry_.find_enemy(e.def_id);
+                    if (edef && edef->is_special) {
+                        special = true;
+                    }
+                }
+            }
+            out_charge = charge;
+            out_dx = dx;
+            out_count = count;
+            out_special = special;
+            return true;
+        };
+
+        // 1. Offensive Frag Grenade on enemy clusters (with friendly-fire check)
+        if (bot.frag_grenades > 0) {
+            float best_charge = 0.0f;
+            float best_dx = 0.0f;
+            int best_score = 0;
+
+            auto try_frag_anchor = [&](const SimActor& anchor) {
+                float charge = 0.0f;
+                float dx = 0.0f;
+                int count = 0;
+                bool special = false;
+                if (!eval_cluster(anchor, 220.0f, 95.0f, false, charge, dx, count, special)) return;
+                if (count <= 5) return;
+
+                const float dir = (dx >= 0.0f) ? 1.0f : -1.0f;
+                const float local_land_x = bot.pos.x + dir * estimate_grenade_distance(charge);
+                for (const auto& s : actors_) {
+                    if (s.kind != net::NetEntityKind::Soldier || !s.alive) continue;
+                    const float sx = bot.pos.x + delta_x(bot.pos.x, s.pos.x);
+                    const float ndx = (sx - local_land_x) / 255.0f;
+                    const float ndy = (s.pos.y - bot.pos.y) / 112.0f;
+                    if (ndx * ndx + ndy * ndy <= 1.0f) {
+                        return; // Abort if any teammate is near blast radius
+                    }
+                }
+
+                const int score = count + (special ? 2 : 0);
+                if (score > best_score) {
+                    best_score = score;
+                    best_charge = charge;
+                    best_dx = dx;
+                }
+            };
+
+            if (primary_target && primary_target->alive) {
+                try_frag_anchor(*primary_target);
+            }
+            if (best_score == 0) {
+                for (const auto& e : actors_) {
+                    if (e.kind == net::NetEntityKind::Enemy && e.alive) {
+                        try_frag_anchor(e);
+                    }
+                }
+            }
+
+            if (best_score > 0) {
+                bot.facing_right = (best_dx >= 0.0f);
+                bot.selected_smoke = false;
+                handle_soldier_throw(bot, best_charge);
+                bot.bot_ability_cooldown = 9.0f;
+                return true;
+            }
+        }
+
+        // 2. Defensive Smoke Grenade on dense approaching clusters (zero friendly fire)
+        if (bot.smoke_grenades > 0) {
+            for (const auto& e : actors_) {
+                if (e.kind != net::NetEntityKind::Enemy || !e.alive || e.smoke_stun_timer > 0.0f) continue;
+                const float abs_dx = std::abs(delta_x(bot.pos.x, e.pos.x));
+                if (abs_dx > 450.0f) continue;
+                float charge = 0.0f;
+                float dx = 0.0f;
+                int count = 0;
+                bool special = false;
+                if (!eval_cluster(e, 185.0f, 75.0f, true, charge, dx, count, special)) continue;
+                if (count < 3) continue;
+
+                const float dir = (dx >= 0.0f) ? 1.0f : -1.0f;
+                float land_x = bot.pos.x + dir * estimate_grenade_distance(charge);
+                if (active_map_.circular_wrap) {
+                    land_x = wrap_x(land_x, active_map_.width);
+                }
+                bool already_smoked = false;
+                for (const auto& h : hazards_) {
+                    if (h.kind == net::NetHazardKind::SmokeCloud &&
+                        std::abs(delta_x(h.x, land_x)) <= 160.0f && std::abs(h.y - bot.pos.y) <= 70.0f) {
+                        already_smoked = true;
+                        break;
+                    }
+                }
+                if (already_smoked) continue;
+
+                bot.facing_right = (dx >= 0.0f);
+                bot.selected_smoke = true;
+                handle_soldier_throw(bot, charge);
+                bot.bot_ability_cooldown = 10.0f;
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
 void MatchRoom::update_bot_ai(SimActor& bot, float dt, float depth_ratio) {
+    bot.bot_ability_cooldown = std::max(0.0f, bot.bot_ability_cooldown - dt);
+
     auto delta_x = [&](float from_x, float to_x) -> float {
         return active_map_.circular_wrap ? wrapped_delta_x(from_x, to_x, active_map_.width) : (to_x - from_x);
     };
@@ -2158,8 +2496,139 @@ void MatchRoom::update_bot_ai(SimActor& bot, float dt, float depth_ratio) {
     const float walk_spd = bot.stats.evaluate(StatId::WalkSpeed);
     const float sprint_spd = bot.stats.evaluate(StatId::SprintSpeed);
 
+    // Self-heal when carrying medical supplies and injured or near permanent death
+    if (bot.consumable == net::NetConsumableKind::Medkit &&
+        (bot.health < bot.max_health * 0.45f || (bot.downs_count >= 2 && bot.health < bot.max_health))) {
+        handle_soldier_heal_self(bot);
+    } else if (bot.consumable == net::NetConsumableKind::PainPills &&
+               (bot.health + bot.temp_health < bot.max_health * 0.55f)) {
+        handle_soldier_heal_self(bot);
+    }
+
+    // Priority 1: Rescue any pinned teammate (human first, then nearest)
+    SimActor* pinner = nullptr;
+    float best_pin_score = 1e18f;
+    for (auto& ally : actors_) {
+        if (ally.kind != net::NetEntityKind::Soldier || !ally.alive || ally.entity_id == bot.entity_id) continue;
+        if (ally.pinned_by_entity_id == 0) continue;
+        SimActor* candidate_pinner = find_actor_by_id(ally.pinned_by_entity_id);
+        if (!candidate_pinner || !candidate_pinner->alive) continue;
+        const float d = std::hypot(delta_x(bot.pos.x, candidate_pinner->pos.x), candidate_pinner->pos.y - bot.pos.y);
+        const float score = d - (ally.is_bot ? 0.0f : 5000.0f);
+        if (score < best_pin_score) {
+            best_pin_score = score;
+            pinner = candidate_pinner;
+        }
+    }
+    const bool rescuing_pin = (pinner != nullptr);
+    if (rescuing_pin) {
+        target = pinner;
+        bot.bot_target_id = pinner->entity_id;
+        const float dx_pin = delta_x(bot.pos.x, pinner->pos.x);
+        const float dy_pin = pinner->pos.y - bot.pos.y;
+        bot.facing_right = (dx_pin >= 0.0f);
+        if (std::abs(dx_pin) <= 135.0f && std::abs(dy_pin) <= 48.0f && bot.shove_cooldown <= 0.0f) {
+            handle_soldier_shove(bot);
+            apply_soldier_motion(bot, 0.0f, 0.0f, false, dt, depth_ratio);
+            return;
+        }
+        if (std::abs(dx_pin) > max_engage_x) {
+            float mx = 0.0f;
+            float my = 0.0f;
+            compute_ai_steering(bot, dx_pin, dy_pin, sprint_spd, dt, depth_ratio, mx, my);
+            apply_soldier_motion(bot, mx, my, true, dt, depth_ratio);
+            return;
+        }
+    }
+
+    // Priority 2: Revive downed teammate (only the closest upright unpinned bot responds)
+    if (!rescuing_pin) {
+        SimActor* revive_ally = nullptr;
+        float best_revive_score = 1e18f;
+        for (auto& ally : actors_) {
+            if (ally.kind != net::NetEntityKind::Soldier || !ally.alive || !ally.downed ||
+                ally.entity_id == bot.entity_id) {
+                continue;
+            }
+            if (ally.being_revived_this_tick) continue;
+
+            const float my_dist = std::hypot(delta_x(bot.pos.x, ally.pos.x), ally.pos.y - bot.pos.y);
+            bool another_bot_closer = false;
+            for (const auto& other : actors_) {
+                if (other.kind != net::NetEntityKind::Soldier || !other.is_bot || !other.alive || other.downed ||
+                    other.pinned_by_entity_id != 0 || other.entity_id == bot.entity_id) {
+                    continue;
+                }
+                const float other_dist = std::hypot(delta_x(other.pos.x, ally.pos.x), ally.pos.y - other.pos.y);
+                if (other_dist + 1.0f < my_dist ||
+                    (std::abs(other_dist - my_dist) <= 1.0f && other.entity_id < bot.entity_id)) {
+                    another_bot_closer = true;
+                    break;
+                }
+            }
+            if (another_bot_closer) continue;
+
+            const float urgency = ally.bleedout_timer - (ally.is_bot ? 0.0f : 100.0f);
+            if (urgency < best_revive_score) {
+                best_revive_score = urgency;
+                revive_ally = &ally;
+            }
+        }
+
+        if (revive_ally) {
+            if (try_bot_smoke_for_revive(bot, *revive_ally)) {
+                apply_soldier_motion(bot, 0.0f, 0.0f, false, dt, depth_ratio);
+                return;
+            }
+
+            // Shove away enemies crowding the rescuer before channeling
+            if (bot.shove_cooldown <= 0.0f) {
+                for (const auto& e : actors_) {
+                    if (e.kind != net::NetEntityKind::Enemy || !e.alive) continue;
+                    const float edx = delta_x(bot.pos.x, e.pos.x);
+                    const float edy = std::abs(e.pos.y - bot.pos.y);
+                    if (std::abs(edx) < 85.0f && edy < 42.0f) {
+                        bot.facing_right = (edx >= 0.0f);
+                        handle_soldier_shove(bot);
+                        break;
+                    }
+                }
+            }
+
+            const float dx_ally = delta_x(bot.pos.x, revive_ally->pos.x);
+            const float dy_ally = revive_ally->pos.y - bot.pos.y;
+            if (std::abs(dx_ally) <= 82.0f && std::abs(dy_ally) <= 38.0f) {
+                bot.nav_stuck_timer = 0.0f;
+                bot.facing_right = (dx_ally >= 0.0f);
+                apply_soldier_motion(bot, 0.0f, 0.0f, false, dt, depth_ratio);
+                handle_soldier_interact(bot, dt);
+                return;
+            }
+
+            float mx = 0.0f;
+            float my = 0.0f;
+            compute_ai_steering(bot, (std::abs(dx_ally) > 12.0f) ? dx_ally : 0.0f,
+                                (std::abs(dy_ally) > 12.0f) ? dy_ally : 0.0f, sprint_spd, dt, depth_ratio, mx, my);
+            const Vec3 before_pos = bot.pos;
+            apply_soldier_motion(bot, mx, my, true, dt, depth_ratio);
+            const float moved = std::hypot(delta_x(before_pos.x, bot.pos.x), bot.pos.y - before_pos.y);
+            if (moved < 0.5f) {
+                bot.nav_stuck_timer += dt;
+                if (bot.nav_stuck_timer >= 3.0f) {
+                    bot.pos = find_clear_spawn(Vec3{revive_ally->pos.x, revive_ally->pos.y, 0.0f}, bot.half_w,
+                                               bot.half_d, bot.height);
+                    bot.nav_stuck_timer = 0.0f;
+                    bot.nav_detour_timer = 0.0f;
+                }
+            } else {
+                bot.nav_stuck_timer = 0.0f;
+            }
+            return;
+        }
+    }
+
     // 5. Rejoin leader if far behind (with obstacle steering + stuck failsafe)
-    if (dist_to_leader > 450.0f) {
+    if (!rescuing_pin && dist_to_leader > 450.0f) {
         float mx = 0.0f;
         float my = 0.0f;
         compute_ai_steering(bot, (std::abs(dx_follow) > 12.0f) ? dx_follow : 0.0f,
@@ -2180,9 +2649,13 @@ void MatchRoom::update_bot_ai(SimActor& bot, float dt, float depth_ratio) {
         return;
     }
 
-    // 6. Engage nearby threat
+    // 6. Engage nearby threat (and trigger tactical abilities when advantageous)
     if (target) {
         bot.nav_stuck_timer = 0.0f;
+        if (!rescuing_pin && try_bot_use_ability(bot, target)) {
+            apply_soldier_motion(bot, 0.0f, 0.0f, false, dt, depth_ratio);
+            return;
+        }
         const float dx_enemy = delta_x(bot.pos.x, target->pos.x);
         const float dy_enemy = target->pos.y - bot.pos.y;
         bot.facing_right = (dx_enemy >= 0.0f);
@@ -2203,6 +2676,12 @@ void MatchRoom::update_bot_ai(SimActor& bot, float dt, float depth_ratio) {
             apply_soldier_motion(bot, mx, my, false, dt, depth_ratio);
             bot.facing_right = (dx_enemy >= 0.0f);
         }
+        return;
+    }
+
+    // Check tactical abilities (e.g. P90 airstrike / long-range frag) even when no close target is in primary range
+    if (try_bot_use_ability(bot, nullptr)) {
+        apply_soldier_motion(bot, 0.0f, 0.0f, false, dt, depth_ratio);
         return;
     }
 
@@ -2383,6 +2862,7 @@ net::MatchSummary MatchRoom::build_summary() const {
 
 net::WorldSnapshotMsg MatchRoom::build_snapshot_for(std::uint32_t player_id) const {
     net::WorldSnapshotMsg snap;
+    snap.match_id = match_id_;
     snap.server_tick = server_tick_;
     snap.elapsed_sec = elapsed_sec_;
     snap.kills = kills_;
