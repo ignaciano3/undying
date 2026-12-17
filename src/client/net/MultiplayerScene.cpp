@@ -82,6 +82,18 @@ const SpriteAnimationSet* MultiplayerScene::get_anim_set(const std::string& spri
     return &it->second;
 }
 
+const TextureEntry* MultiplayerScene::get_hud_icon(const std::string& relative_path) {
+    if (auto it = hud_icons_.find(relative_path); it != hud_icons_.end()) {
+        return it->second;
+    }
+    const TextureEntry* tex = nullptr;
+    if (std::filesystem::exists(textures_.base_path() / relative_path)) {
+        tex = textures_.load_trimmed(relative_path, SDL_SCALEMODE_NEAREST);
+    }
+    hud_icons_.emplace(relative_path, tex);
+    return tex;
+}
+
 void MultiplayerScene::enter_match(const net::LobbyStateMsg& lobby) {
     match_id_ = lobby.match_id;
     active_mode_ = lobby.mode;
@@ -746,12 +758,28 @@ void MultiplayerScene::render_imgui(bool& wants_leave_match) {
 
     // 4. Bottom-Left Loadout Panel
     if (local_state && local_sdef) {
+        auto draw_hud_icon = [](const TextureEntry* tex, float target_h) {
+            if (!tex || !tex->texture || tex->width <= 0 || tex->height <= 0) {
+                return false;
+            }
+            const float aspect = static_cast<float>(tex->width) / static_cast<float>(tex->height);
+            const ImTextureID tid = static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(tex->texture));
+            ImGui::Image(tid, ImVec2(target_h * aspect, target_h));
+            return true;
+        };
+
         ImGui::SetNextWindowPos(ImVec2(16.0f, vp_size.y - 16.0f), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
         ImGui::SetNextWindowBgAlpha(0.78f);
         ImGui::Begin("##LoadoutHUD", nullptr, kHudFlags);
 
         const WeaponDef* wdef = registry_.find_weapon(
             local_state->using_sidearm ? local_sdef->sidearm_weapon_id : local_sdef->primary_weapon_id);
+        if (wdef) {
+            if (draw_hud_icon(get_hud_icon("media/ui/weapon_" + wdef->id + ".png"), 30.0f)) {
+                ImGui::SameLine(0.0f, 8.0f);
+                ImGui::AlignTextToFramePadding();
+            }
+        }
         ImGui::Text("Weapon [Q]: %s", wdef ? wdef->display_name.c_str() : "Weapon");
 
         const bool low_ammo =
@@ -773,21 +801,47 @@ void MultiplayerScene::render_imgui(bool& wants_leave_match) {
             ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.20f, 1.0f), "Press R to reload");
         }
 
+        const TextureEntry* item_icon = nullptr;
+        if (local_state->consumable == net::NetConsumableKind::Medkit) {
+            item_icon = get_hud_icon("media/pickups/medkit.png");
+        } else if (local_state->consumable == net::NetConsumableKind::PainPills) {
+            item_icon = get_hud_icon("media/pickups/pain_pills.png");
+        }
+        if (draw_hud_icon(item_icon, 22.0f)) {
+            ImGui::SameLine(0.0f, 6.0f);
+        }
         ImGui::Text("Item [H]: %s", std::string(net::net_consumable_name(local_state->consumable)).c_str());
+
         const char* shove_status = local_state->shove_cooldown <= 0.05f ? "READY" : "Cooling";
         if (local_sdef->signature_skill_id == "airstrike") {
             const std::string strike_status =
                 local_state->skill_cooldown <= 0.05f
                     ? "READY"
                     : (std::to_string(static_cast<int>(local_state->skill_cooldown) + 1) + "s");
+            if (draw_hud_icon(get_hud_icon("media/projectiles/airstrike_bomb.png"), 22.0f)) {
+                ImGui::SameLine(0.0f, 6.0f);
+            }
             ImGui::Text("Airstrike [G]: %s  |  Shove [K/F]: %s", strike_status.c_str(), shove_status);
         } else {
-            ImGui::Text("Grenades [G | Tab/C]: %sFrag(%u)  %sSmoke(%u)  |  Shove [K/F]: %s",
-                        !local_state->selected_smoke ? ">" : "",
-                        static_cast<unsigned>(local_state->frag_grenades),
-                        local_state->selected_smoke ? ">" : "",
-                        static_cast<unsigned>(local_state->smoke_grenades),
-                        shove_status);
+            ImGui::TextUnformatted("Grenades [G | Tab/C]:");
+            ImGui::SameLine(0.0f, 6.0f);
+            if (draw_hud_icon(get_hud_icon("media/projectiles/frag_grenade.png"), 20.0f)) {
+                ImGui::SameLine(0.0f, 4.0f);
+            }
+            const ImVec4 frag_col = !local_state->selected_smoke ? ImVec4(1.0f, 0.92f, 0.45f, 1.0f)
+                                                                 : ImVec4(0.75f, 0.78f, 0.82f, 1.0f);
+            ImGui::TextColored(frag_col, "%s%u", !local_state->selected_smoke ? ">" : "",
+                               static_cast<unsigned>(local_state->frag_grenades));
+            ImGui::SameLine(0.0f, 10.0f);
+            if (draw_hud_icon(get_hud_icon("media/projectiles/smoke_grenade.png"), 20.0f)) {
+                ImGui::SameLine(0.0f, 4.0f);
+            }
+            const ImVec4 smoke_col = local_state->selected_smoke ? ImVec4(0.65f, 0.88f, 1.0f, 1.0f)
+                                                                 : ImVec4(0.75f, 0.78f, 0.82f, 1.0f);
+            ImGui::TextColored(smoke_col, "%s%u", local_state->selected_smoke ? ">" : "",
+                               static_cast<unsigned>(local_state->smoke_grenades));
+            ImGui::SameLine(0.0f, 10.0f);
+            ImGui::Text("|  Shove [K/F]: %s", shove_status);
         }
         ImGui::End();
     }

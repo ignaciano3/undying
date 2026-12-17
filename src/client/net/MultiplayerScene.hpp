@@ -71,6 +71,7 @@ private:
     };
 
     const SpriteAnimationSet* get_anim_set(const std::string& sprite_dir);
+    const TextureEntry* get_hud_icon(const std::string& relative_path);
     void ingest_snapshot(const net::WorldSnapshotMsg& snap);
     void ingest_combat_events();
 
@@ -106,6 +107,7 @@ private:
     std::vector<net::NetHazardZone> hazards_;
     std::vector<net::NetPickupState> pickups_;
     std::unordered_map<std::string, SpriteAnimationSet> anim_sets_;
+    std::unordered_map<std::string, const TextureEntry*> hud_icons_;
     std::vector<TimedVfx> glows_;
     std::vector<TimedTracer> tracers_;
 };
