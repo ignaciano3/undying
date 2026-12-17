@@ -7,6 +7,7 @@
 #include "net/Protocol.hpp"
 #include "world/CampaignGenerator.hpp"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -54,6 +55,24 @@ TEST_CASE("CampaignGenerator deterministically stitches seeded chunks with safe 
         }
     }
     REQUIRE(any_diff);
+}
+
+TEST_CASE("Campaign chokepoint count follows map threat", "[world][campaign][difficulty]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+
+    const auto count_chokepoints = [&](const char* map_id) {
+        const MapDef* base = registry.find_map(map_id);
+        REQUIRE(base != nullptr);
+        const auto gen = CampaignGenerator::generate(registry, *base, 4242, 5);
+        return std::count_if(gen.spans.begin(), gen.spans.end(),
+                             [](const auto& s) { return s.role == "chokepoint"; });
+    };
+
+    REQUIRE(count_chokepoints("war_street_arena") == 0);
+    REQUIRE(count_chokepoints("war_night_arena") == 1);
+    REQUIRE(count_chokepoints("war_industrial_arena") == 1);
+    REQUIRE(count_chokepoints("war_sunset_arena") == 2);
 }
 
 TEST_CASE("Pickups, Medkits, Pain Pills temp HP, and Campaign Extraction Victory", "[server][campaign][loot]") {

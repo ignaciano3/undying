@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <utility>
 
 namespace undying {
 
@@ -365,6 +366,16 @@ void ContentRegistry::load_chunks(const std::filesystem::path& dir) {
 }
 
 void ContentRegistry::validate_references() const {
+    for (const auto& m : maps_) {
+        if (largest_walkable_gap(m.width, m.road_y_min, m.road_y_max, m.obstacles) < 50.0f) {
+            throw std::runtime_error("Map '" + m.id + "' blocks the road");
+        }
+    }
+    for (const auto& c : chunks_) {
+        if (largest_walkable_gap(c.width, c.road_y_min, c.road_y_max, c.obstacles) < 50.0f) {
+            throw std::runtime_error("Chunk '" + c.id + "' blocks the road");
+        }
+    }
     for (const auto& s : soldiers_) {
         if (!find_weapon(s.primary_weapon_id)) {
             throw std::runtime_error("Soldier '" + s.id + "' references unknown primary_weapon '" +
@@ -424,6 +435,38 @@ const ChunkDef* ContentRegistry::find_chunk(std::string_view id) const noexcept 
 
 const DifficultyPreset& ContentRegistry::difficulty_preset(std::size_t index) const noexcept {
     return gameplay_config_.difficulties[std::min<std::size_t>(index, gameplay_config_.difficulties.size() - 1)];
+}
+
+float largest_walkable_gap(float width, float road_y_min, float road_y_max,
+                           const std::vector<ObstaclePlacement>& obstacles) noexcept {
+    if (road_y_max <= road_y_min) {
+        return 0.0f;
+    }
+    float best = 0.0f;
+    constexpr float kStep = 10.0f;
+    for (float x = 0.0f; x <= width + 0.001f; x += kStep) {
+        std::vector<std::pair<float, float>> intervals;
+        for (const auto& o : obstacles) {
+            if (x < o.x - o.half_w || x > o.x + o.half_w) {
+                continue;
+            }
+            const float lo = std::max(road_y_min, o.y - o.half_d);
+            const float hi = std::min(road_y_max, o.y + o.half_d);
+            if (hi > lo) {
+                intervals.emplace_back(lo, hi);
+            }
+        }
+        std::sort(intervals.begin(), intervals.end());
+        float cursor = road_y_min;
+        for (const auto& [lo, hi] : intervals) {
+            if (lo > cursor) {
+                best = std::max(best, lo - cursor);
+            }
+            cursor = std::max(cursor, hi);
+        }
+        best = std::max(best, road_y_max - cursor);
+    }
+    return best;
 }
 
 } // namespace undying

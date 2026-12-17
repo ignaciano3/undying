@@ -70,3 +70,51 @@ obstacles:
     half_w: 72.0
     half_d: 22.0
     blocks_bullets: false
+  - kind: bricks2
+    x: 1400.0
+    y: 934.0
+    half_w: 72.0
+    half_d: 22.0
+    blocks_bullets: true
+  - kind: bricks2
+    x: 1400.0
+    y: 1033.0
+    half_w: 72.0
+    half_d: 22.0
+    blocks_bullets: true
+  - kind: bricks2
+    x: 2500.0
+    y: 934.0
+    half_w: 72.0
+    half_d: 22.0
+    blocks_bullets: true
+  - kind: bricks2
+    x: 2500.0
+    y: 1033.0
+    half_w: 72.0
+    half_d: 22.0
+    blocks_bullets: true
+  - kind: bricks2
+    x: 3500.0
+    y: 934.0
+    half_w: 72.0
+    half_d: 22.0
+    blocks_bullets: true
+  - kind: bricks2
+    x: 3500.0
+    y: 1033.0
+    half_w: 72.0
+    half_d: 22.0
+    blocks_bullets: true
+  - kind: bricks2
+    x: 4400.0
+    y: 934.0
+    half_w: 72.0
+    half_d: 22.0
+    blocks_bullets: true
+  - kind: bricks2
+    x: 4400.0
+    y: 1033.0
+    half_w: 72.0
+    half_d: 22.0
+    blocks_bullets: true

@@ -79,4 +79,9 @@ private:
     std::uint64_t manifest_hash_ = 0;
 };
 
+/// Largest open vertical corridor across the road after blocking obstacles,
+/// sampled every 10 world units along X. Must stay >= 50 on every map/chunk.
+float largest_walkable_gap(float width, float road_y_min, float road_y_max,
+                           const std::vector<ObstaclePlacement>& obstacles) noexcept;
+
 } // namespace undying

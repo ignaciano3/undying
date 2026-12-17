@@ -123,4 +123,17 @@ TEST_CASE("ContentRegistry loads all modular YAML manifests deterministically", 
         REQUIRE(reg_a.maps()[2].id == "war_industrial_arena");
         REQUIRE(reg_a.maps()[3].id == "war_sunset_arena");
     }
+
+    SECTION("Every map and chunk leaves a walkable corridor and maps carry chokepoints") {
+        for (const auto& m : reg_a.maps()) {
+            REQUIRE(largest_walkable_gap(m.width, m.road_y_min, m.road_y_max, m.obstacles) >= 50.0f);
+        }
+        for (const auto& c : reg_a.chunks()) {
+            REQUIRE(largest_walkable_gap(c.width, c.road_y_min, c.road_y_max, c.obstacles) >= 50.0f);
+        }
+        REQUIRE(reg_a.find_map("war_street_arena")->obstacles.size() == 7);
+        REQUIRE(reg_a.find_map("war_night_arena")->obstacles.size() == 10);
+        REQUIRE(reg_a.find_map("war_industrial_arena")->obstacles.size() == 11);
+        REQUIRE(reg_a.find_map("war_sunset_arena")->obstacles.size() == 13);
+    }
 }

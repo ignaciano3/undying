@@ -70,3 +70,39 @@ obstacles:
     half_w: 112.0
     half_d: 24.0
     blocks_bullets: false
+  - kind: cracks1
+    x: 2500.0
+    y: 929.0
+    half_w: 112.0
+    half_d: 24.0
+    blocks_bullets: false
+  - kind: cracks1
+    x: 2500.0
+    y: 1031.0
+    half_w: 112.0
+    half_d: 24.0
+    blocks_bullets: false
+  - kind: cracks1
+    x: 3600.0
+    y: 929.0
+    half_w: 112.0
+    half_d: 24.0
+    blocks_bullets: false
+  - kind: cracks1
+    x: 3600.0
+    y: 1031.0
+    half_w: 112.0
+    half_d: 24.0
+    blocks_bullets: false
+  - kind: cracks1
+    x: 4700.0
+    y: 929.0
+    half_w: 112.0
+    half_d: 24.0
+    blocks_bullets: false
+  - kind: cracks1
+    x: 4700.0
+    y: 1031.0
+    half_w: 112.0
+    half_d: 24.0
+    blocks_bullets: false

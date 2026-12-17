@@ -80,3 +80,27 @@ obstacles:
     half_w: 58.0
     half_d: 20.0
     blocks_bullets: true
+  - kind: wheels_stack
+    x: 3500.0
+    y: 927.0
+    half_w: 62.0
+    half_d: 22.0
+    blocks_bullets: true
+  - kind: wheels_stack
+    x: 3500.0
+    y: 1033.0
+    half_w: 62.0
+    half_d: 22.0
+    blocks_bullets: true
+  - kind: wheels_stack
+    x: 4600.0
+    y: 927.0
+    half_w: 62.0
+    half_d: 22.0
+    blocks_bullets: true
+  - kind: wheels_stack
+    x: 4600.0
+    y: 1033.0
+    half_w: 62.0
+    half_d: 22.0
+    blocks_bullets: true

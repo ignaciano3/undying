@@ -1,6 +1,7 @@
 #include "world/CampaignGenerator.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <random>
 
 namespace undying {
@@ -16,6 +17,8 @@ GeneratedCampaign CampaignGenerator::generate(const ContentRegistry& registry, c
     const ChunkDef* start_chunk = nullptr;
     const ChunkDef* finale_chunk = nullptr;
     std::vector<const ChunkDef*> middle_pool;
+    std::vector<const ChunkDef*> street_pool;
+    std::vector<const ChunkDef*> chokepoint_pool;
 
     for (const auto& c : registry.chunks()) {
         if (c.role == "safe_room_start" && !start_chunk) {
@@ -24,6 +27,11 @@ GeneratedCampaign CampaignGenerator::generate(const ContentRegistry& registry, c
             finale_chunk = &c;
         } else if (c.role == "street" || c.role == "chokepoint") {
             middle_pool.push_back(&c);
+            if (c.role == "chokepoint") {
+                chokepoint_pool.push_back(&c);
+            } else {
+                street_pool.push_back(&c);
+            }
         }
     }
 
@@ -39,10 +47,26 @@ GeneratedCampaign CampaignGenerator::generate(const ContentRegistry& registry, c
 
     const int mid_n = std::clamp(middle_chunk_count, 1, 8);
     if (!middle_pool.empty()) {
-        std::uniform_int_distribution<std::size_t> dist(0, middle_pool.size() - 1);
-        for (int i = 0; i < mid_n; ++i) {
-            sequence.push_back(middle_pool[dist(rng)]);
+        int chokepoint_target = 0;
+        if (!chokepoint_pool.empty()) {
+            chokepoint_target = std::clamp(
+                static_cast<int>(std::lround(mid_n * (base_theme_map.threat.spawn_mult - 1.0f))), 0, mid_n);
         }
+        const auto& street_source = street_pool.empty() ? middle_pool : street_pool;
+        std::uniform_int_distribution<std::size_t> street_dist(0, street_source.size() - 1);
+        std::uniform_int_distribution<std::size_t> choke_dist(0, (chokepoint_pool.empty() ? middle_pool : chokepoint_pool).size() - 1);
+        const auto& choke_source = chokepoint_pool.empty() ? middle_pool : chokepoint_pool;
+        std::vector<const ChunkDef*> middles;
+        for (int i = 0; i < mid_n; ++i) {
+            middles.push_back(street_source[street_dist(rng)]);
+        }
+        for (int i = 0; i < chokepoint_target; ++i) {
+            if (!chokepoint_pool.empty()) {
+                middles[static_cast<std::size_t>(i)] = choke_source[choke_dist(rng)];
+            }
+        }
+        std::shuffle(middles.begin(), middles.end(), rng);
+        sequence.insert(sequence.end(), middles.begin(), middles.end());
     }
 
     if (finale_chunk) {
