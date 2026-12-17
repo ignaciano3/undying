@@ -672,9 +672,11 @@ void SandboxScene::render() {
 
     // Submit 3D projectiles
     for (const auto& proj : projectiles_) {
+        const ProjectileVisualKind vk =
+            proj.is_airstrike ? ProjectileVisualKind::AirstrikeBomb : ProjectileVisualKind::FragGrenade;
         renderer_.submit_projectile({proj.pos, proj.is_airstrike ? 10.0f : 7.0f,
                                      proj.is_airstrike ? SDL_Color{255, 110, 50, 255} : SDL_Color{150, 220, 90, 255},
-                                     true});
+                                     true, vk, proj.vel.x >= 0.0f, 0.0f});
     }
 
     // Submit glows & tracers

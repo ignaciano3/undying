@@ -61,11 +61,21 @@ struct GlowDrawCmd {
     SDL_Color color{255, 200, 90, 220};
 };
 
+enum class ProjectileVisualKind : std::uint8_t {
+    FragGrenade = 0,
+    SmokeGrenade = 1,
+    AirstrikeBomb = 2,
+    VenomBall = 3,
+};
+
 struct ProjectileDrawCmd {
     Vec3 world_pos{};
     float radius = 8.0f;
     SDL_Color color{230, 180, 60, 255};
     bool cast_shadow = true;
+    ProjectileVisualKind kind = ProjectileVisualKind::FragGrenade;
+    bool facing_right = true;
+    float rotation_deg = 0.0f;
 };
 
 struct TracerDrawCmd {
@@ -203,6 +213,7 @@ private:
     std::vector<ResolvedLayer> layers_;
     const TextureEntry* foreground_silhouette_tex_ = nullptr;
     std::array<const TextureEntry*, 4> pickup_textures_{};
+    std::array<const TextureEntry*, 4> projectile_textures_{};
 
     float mood_pale_blend_ = 0.0f;
     bool foreground_enabled_ = true;

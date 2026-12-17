@@ -185,6 +185,9 @@ void MultiplayerScene::ingest_snapshot(const net::WorldSnapshotMsg& snap) {
     for (const auto& es : snap.entities) {
         seen_entities.insert(es.entity_id);
         auto it = entities_.find(es.entity_id);
+        if (it != entities_.end() && (it->second.state.kind != es.kind || it->second.state.content_id != es.content_id)) {
+            it = entities_.erase(it);
+        }
         if (it == entities_.end()) {
             VisualEntity ve;
             ve.state = es;
@@ -449,9 +452,14 @@ void MultiplayerScene::update(float dt) {
     }
 
     for (auto& [_, vp] : projectiles_) {
-        vp.visual_pos.x += (vp.state.pos.x - vp.visual_pos.x) * lerp_t;
+        const float dx = vp.state.pos.x - vp.visual_pos.x;
+        if (std::abs(dx) > 0.5f) {
+            vp.facing_right = dx >= 0.0f;
+        }
+        vp.visual_pos.x += dx * lerp_t;
         vp.visual_pos.y += (vp.state.pos.y - vp.visual_pos.y) * lerp_t;
         vp.visual_pos.z += (vp.state.pos.z - vp.visual_pos.z) * lerp_t;
+        vp.age_sec += dt;
     }
 
     if (squad_count > 0) {
@@ -555,17 +563,24 @@ void MultiplayerScene::render() {
     for (const auto& [_, vp] : projectiles_) {
         SDL_Color col{150, 220, 90, 255};
         float rad = 7.0f;
+        ProjectileVisualKind vk = ProjectileVisualKind::FragGrenade;
+        float rot_deg = vp.age_sec * 360.0f * (vp.facing_right ? 1.0f : -1.0f);
         if (vp.state.kind == net::NetProjectileKind::AirstrikeBomb) {
             col = {255, 110, 50, 255};
             rad = 10.0f;
+            vk = ProjectileVisualKind::AirstrikeBomb;
+            rot_deg = 0.0f;
         } else if (vp.state.kind == net::NetProjectileKind::SmokeGrenade) {
             col = {185, 205, 225, 255};
             rad = 7.5f;
+            vk = ProjectileVisualKind::SmokeGrenade;
         } else if (vp.state.kind == net::NetProjectileKind::VenomBall) {
             col = {85, 250, 95, 255};
             rad = 8.5f;
+            vk = ProjectileVisualKind::VenomBall;
+            rot_deg = 0.0f;
         }
-        renderer_.submit_projectile({vp.visual_pos, rad, col, true});
+        renderer_.submit_projectile({vp.visual_pos, rad, col, true, vk, vp.facing_right, rot_deg});
     }
 
     for (const auto& g : glows_) {

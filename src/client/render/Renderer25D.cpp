@@ -72,6 +72,16 @@ Renderer25D::Renderer25D(SDL_Renderer* renderer, TextureCache& cache)
         cache_.load_trimmed("media/pickups/pain_pills.png", SDL_SCALEMODE_NEAREST);
     pickup_textures_[static_cast<std::size_t>(PickupVisualKind::Grenade)] =
         cache_.load_trimmed("media/pickups/grenade_pack.png", SDL_SCALEMODE_NEAREST);
+
+    // Load projectile sprites (fallback to solid squares if any file is missing)
+    projectile_textures_[static_cast<std::size_t>(ProjectileVisualKind::FragGrenade)] =
+        cache_.load_trimmed("media/projectiles/frag_grenade.png", SDL_SCALEMODE_NEAREST);
+    projectile_textures_[static_cast<std::size_t>(ProjectileVisualKind::SmokeGrenade)] =
+        cache_.load_trimmed("media/projectiles/smoke_grenade.png", SDL_SCALEMODE_NEAREST);
+    projectile_textures_[static_cast<std::size_t>(ProjectileVisualKind::AirstrikeBomb)] =
+        cache_.load_trimmed("media/projectiles/airstrike_bomb.png", SDL_SCALEMODE_NEAREST);
+    projectile_textures_[static_cast<std::size_t>(ProjectileVisualKind::VenomBall)] =
+        cache_.load_trimmed("media/projectiles/venom_ball.png", SDL_SCALEMODE_NEAREST);
 }
 
 void Renderer25D::set_map(const MapDef& map, const GameplayConfig& gameplay) {
@@ -717,12 +727,41 @@ void Renderer25D::end_frame() {
         } else {
             const auto& proj = projectiles_[item.index];
             const float ds = effective_scale(proj.world_pos.y);
-            const float r = proj.radius * ds;
             const ScreenPoint pt = project_world_to_virtual(proj.world_pos, frame_camera_.x);
-            SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
-            SDL_SetRenderDrawColor(renderer_, proj.color.r, proj.color.g, proj.color.b, proj.color.a);
-            const SDL_FRect dst = virtual_to_window(pt.x - r, pt.y - r, r * 2.0f, r * 2.0f, vp);
-            SDL_RenderFillRect(renderer_, &dst);
+            const std::size_t kind_idx = static_cast<std::size_t>(proj.kind);
+            const TextureEntry* tex = kind_idx < projectile_textures_.size() ? projectile_textures_[kind_idx] : nullptr;
+
+            if (tex && tex->texture && tex->width > 0 && tex->height > 0) {
+                const float aspect = static_cast<float>(tex->width) / static_cast<float>(tex->height);
+                float draw_w = 0.0f;
+                float draw_h = 0.0f;
+                if (proj.kind == ProjectileVisualKind::VenomBall) {
+                    draw_w = 42.0f * ds;
+                    draw_h = draw_w / std::max(0.1f, aspect);
+                } else if (proj.kind == ProjectileVisualKind::AirstrikeBomb) {
+                    draw_h = 56.0f * ds;
+                    draw_w = draw_h * aspect;
+                } else if (proj.kind == ProjectileVisualKind::SmokeGrenade) {
+                    draw_h = 32.0f * ds;
+                    draw_w = draw_h * aspect;
+                } else {
+                    draw_h = 28.0f * ds;
+                    draw_w = draw_h * aspect;
+                }
+
+                const SDL_FRect dst = virtual_to_window(pt.x - draw_w * 0.5f, pt.y - draw_h * 0.5f, draw_w, draw_h, vp);
+                const SDL_FlipMode flip =
+                    (proj.kind == ProjectileVisualKind::VenomBall && !proj.facing_right) ? SDL_FLIP_HORIZONTAL
+                                                                                          : SDL_FLIP_NONE;
+                SDL_RenderTextureRotated(renderer_, tex->texture, nullptr, &dst,
+                                         static_cast<double>(proj.rotation_deg), nullptr, flip);
+            } else {
+                const float r = proj.radius * ds;
+                SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+                SDL_SetRenderDrawColor(renderer_, proj.color.r, proj.color.g, proj.color.b, proj.color.a);
+                const SDL_FRect dst = virtual_to_window(pt.x - r, pt.y - r, r * 2.0f, r * 2.0f, vp);
+                SDL_RenderFillRect(renderer_, &dst);
+            }
         }
     }
 

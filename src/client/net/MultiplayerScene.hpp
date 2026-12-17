@@ -51,6 +51,8 @@ private:
     struct VisualProjectile {
         net::NetProjectileState state{};
         Vec3 visual_pos{};
+        bool facing_right = true;
+        float age_sec = 0.0f;
     };
 
     struct TimedVfx {
