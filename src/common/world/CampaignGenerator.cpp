@@ -1,0 +1,102 @@
+#include "world/CampaignGenerator.hpp"
+
+#include <algorithm>
+#include <random>
+
+namespace undying {
+
+GeneratedCampaign CampaignGenerator::generate(const ContentRegistry& registry, const MapDef& base_theme_map,
+                                              std::uint32_t seed, int middle_chunk_count) {
+    GeneratedCampaign out;
+    out.seed = seed == 0 ? 1337U : seed;
+    out.stitched_map = base_theme_map;
+    out.stitched_map.circular_wrap = false;
+    out.stitched_map.obstacles.clear();
+
+    const ChunkDef* start_chunk = nullptr;
+    const ChunkDef* finale_chunk = nullptr;
+    std::vector<const ChunkDef*> middle_pool;
+
+    for (const auto& c : registry.chunks()) {
+        if (c.role == "safe_room_start" && !start_chunk) {
+            start_chunk = &c;
+        } else if (c.role == "extraction_finale" && !finale_chunk) {
+            finale_chunk = &c;
+        } else if (c.role == "street" || c.role == "chokepoint") {
+            middle_pool.push_back(&c);
+        }
+    }
+
+    if (middle_pool.empty() && !registry.chunks().empty()) {
+        middle_pool.push_back(&registry.chunks().front());
+    }
+
+    std::mt19937 rng(out.seed);
+    std::vector<const ChunkDef*> sequence;
+    if (start_chunk) {
+        sequence.push_back(start_chunk);
+    }
+
+    const int mid_n = std::clamp(middle_chunk_count, 1, 8);
+    if (!middle_pool.empty()) {
+        std::uniform_int_distribution<std::size_t> dist(0, middle_pool.size() - 1);
+        for (int i = 0; i < mid_n; ++i) {
+            sequence.push_back(middle_pool[dist(rng)]);
+        }
+    }
+
+    if (finale_chunk) {
+        sequence.push_back(finale_chunk);
+    }
+
+    // Fallback if no chunks are defined at all
+    if (sequence.empty()) {
+        out.stitched_map.width = std::max(3840.0f, base_theme_map.width);
+        out.stitched_map.obstacles = base_theme_map.obstacles;
+        out.extraction_trigger_x = out.stitched_map.width - 420.0f;
+        return out;
+    }
+
+    float cursor_x = 0.0f;
+    const float road_min = base_theme_map.road_y_min;
+    const float road_max = base_theme_map.road_y_max;
+    const float road_span = std::max(20.0f, road_max - road_min);
+
+    for (const ChunkDef* chunk : sequence) {
+        const float start_x = cursor_x;
+        const float end_x = cursor_x + chunk->width;
+        out.spans.push_back({chunk->id, chunk->role, start_x, end_x});
+
+        // Copy chunk obstacles shifted by cursor_x (keep obstacle art compatible with base theme if possible)
+        for (ObstaclePlacement obs : chunk->obstacles) {
+            obs.x += start_x;
+            obs.y = std::clamp(obs.y, road_min + 14.0f, road_max - 14.0f);
+            // Map obstacle art to match base theme's available textures cleanly
+            if (!base_theme_map.obstacles.empty()) {
+                const auto& theme_obs =
+                    base_theme_map.obstacles[out.stitched_map.obstacles.size() % base_theme_map.obstacles.size()];
+                obs.kind = theme_obs.kind;
+                obs.blocks_bullets = theme_obs.blocks_bullets;
+            }
+            out.stitched_map.obstacles.push_back(std::move(obs));
+        }
+
+        // Generate deterministic loot anchors inside this chunk
+        const int anchors = std::max(0, chunk->loot_anchor_count);
+        for (int a = 0; a < anchors; ++a) {
+            const float frac_x = static_cast<float>(a + 1) / static_cast<float>(anchors + 1);
+            const float lx = start_x + chunk->width * frac_x;
+            std::uniform_real_distribution<float> y_dist(0.18f, 0.82f);
+            const float ly = road_min + road_span * y_dist(rng);
+            out.loot_anchors.push_back({lx, ly, 0.0f});
+        }
+
+        cursor_x = end_x;
+    }
+
+    out.stitched_map.width = cursor_x;
+    out.extraction_trigger_x = std::max(600.0f, cursor_x - 420.0f);
+    return out;
+}
+
+} // namespace undying
