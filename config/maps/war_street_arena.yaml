@@ -1,7 +1,7 @@
 id: war_street_arena
 display_name: Ruined Boulevard
 theme_dir: media/backgrounds/War1
-music_playlist: default
+music_playlist: map_street
 width: 5760.0
 road_y_min: 905.0
 road_y_max: 1055.0

@@ -254,7 +254,7 @@ BUILD_UP  ──(intensity threshold / timer)──▶  PEAK (Horde & Specials)
   - Off-screen edge indicators for downed teammates and startled Witches.
 
 ### 10.3 Audio (`SDL3_mixer`)
-- **Data-Driven Music Playlist System**: Music is **not** hardcoded to a single file. `config/audio.yaml` maps music tracks and playlists to contexts (**Main Menu**, **Map/Theme**, and **AI Director intensity states**: calm / combat / horde / extraction finale) with smooth cross-fades and volume ducking. `media/music/bg-music.mp3` serves strictly as an initial example/placeholder track until more tracks are added to `media/music/`.
+- **Data-Driven Music Playlist System**: Music is **not** hardcoded to a single file. `config/audio.yaml` maps music tracks and playlists to contexts (**Main Menu**, **Map/Theme**, and **AI Director intensity states**: calm / combat / horde / extraction finale) with smooth cross-fades and volume ducking. `media/music/default_music.mp3` serves strictly as an initial example/placeholder track until more tracks are added to `media/music/`.
 - **Sound Effects**: Distinct SFX mapped via `config/audio.yaml` for IDF/P90/Scout/Pistol shots, reload, empty click, melee shove, grenade pin/bounce/explosion, smoke hiss, airstrike whistle, Witch scream, Jumper leap, Venom spray/acid, hit/hurt/downed cues, pickup/revive cues.
 - **Audio Saturation Protection**: Strict voice-limiting and per-event-type cooldown throttling (e.g., max simultaneous gunshot/explosion channels + distance attenuation from camera center) so massive hordes never clip or overwhelm audio output.
 
@@ -324,7 +324,7 @@ Automated tests must run headlessly via `ctest` / `undying_tests` with zero SDL 
 - **Soldiers (`media/characters/{IDF,P90,Scout}/`)**: `Idle`, `Walk`, `Run`, `Attack` (melee), `Shot_1`, `Shot_2`, `Recharge`, `Hurt`, `Dead`, plus `Grenade` (all 3), `Explosion` (`IDF`), `Smoke` (`Scout`).
 - **Infected (`media/characters/{Zombie,Jumper,Witch,Spear,Venom}/`)**: Full animation sets including `Bite`/`Eating`, `Jump`, `Protect`, `Run+attack`, `Fall`, `Attack_1a`/`Attack_2`/`Attack_3`.
 - **Parallax Environments & Obstacles (`media/backgrounds/War1–4/{Bright,Pale}/`)**: Skies, sun/moon, multi-depth ruins/houses, walls, fences, trees, roads, **craters (`crater1–3.png`)**, **cracks (`cracks1–2.png`)**, **rubble (`bricks1–3.png`)**, and **wreckage (`wheels*.png`)**.
-- **Music (Example Placeholder)**: `media/music/bg-music.mp3` (placeholder track; future tracks drop into `media/music/` and register via `config/audio.yaml`).
+- **Music (Example Placeholder)**: `media/music/default_music.mp3` (placeholder track; future tracks drop into `media/music/` and register via `config/audio.yaml`).
 
 ### Assets Still Needed (Planned)
 - **Music Expansion**: Additional menu, ambient street, horde combat, and extraction finale tracks under `media/music/`.

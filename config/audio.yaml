@@ -5,18 +5,26 @@ max_simultaneous_sfx: 16
 default_sfx_cooldown_sec: 0.05
 
 # Add more tracks to media/music/ and list them under any playlist context.
-# bg-music.mp3 is an initial example/placeholder track.
+# Music files are named by the map/menu they belong to.
 playlists:
   menu:
-    - media/music/bg-music.mp3
+    - media/music/menu.mp3
   default:
-    - media/music/bg-music.mp3
+    - media/music/default_music.mp3
+  map_night:
+    - media/music/war_night_arena.mp3
+  map_industrial:
+    - media/music/war_industrial_arena.mp3
+  map_street:
+    - media/music/war_street_arena.mp3
+  map_sunset:
+    - media/music/war_sunset_arena.mp3
   combat_calm:
-    - media/music/bg-music.mp3
+    - media/music/combat_calm.mp3
   combat_horde:
-    - media/music/bg-music.mp3
+    - media/music/combat_horde.mp3
   extraction_finale:
-    - media/music/bg-music.mp3
+    - media/music/extraction_finale.mp3
 
 # Procedural placeholder WAV SFX pack (drop in custom WAV/OGG/MP3 files anytime!)
 sfx:

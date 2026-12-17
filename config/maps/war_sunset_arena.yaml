@@ -1,7 +1,7 @@
 id: war_sunset_arena
 display_name: Sunset Plaza
 theme_dir: media/backgrounds/War3
-music_playlist: default
+music_playlist: map_sunset
 width: 5760.0
 road_y_min: 912.0
 road_y_max: 1055.0
