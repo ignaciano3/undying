@@ -5,6 +5,8 @@
 #include "MatchRoom.hpp"
 #include "content/ContentRegistry.hpp"
 
+#include <limits>
+
 using namespace undying;
 using namespace undying::net;
 using namespace undying::server;
@@ -460,5 +462,43 @@ TEST_CASE("Server-validated Developer/QA cheats and guaranteed Witch encounters 
         REQUIRE(room.apply_cheat(1, {CheatAction::KillAllEnemies, "", 0}, err));
         REQUIRE(room.match_over());
         REQUIRE(room.victory());
+    }
+
+    SECTION("Dead enemy corpses are capped and cleaned up over time, and NaN inputs cannot leak projectiles") {
+        MatchRoom room(2103, GameMode::Survival, *map, 303, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Survivor", "idf", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+
+        // Spawn 45 enemies, kill them all, and advance one tick -> capped to <= 32 dead enemy corpses
+        for (int i = 0; i < 45; ++i) {
+            room.spawn_enemy_at("zombie", {1200.0f + static_cast<float>(i) * 15.0f, 960.0f, 0.0f}, false, false);
+        }
+        REQUIRE(room.apply_cheat(1, {CheatAction::KillAllEnemies, "", 0}, err));
+        room.tick(0.1f);
+
+        auto count_dead_enemies = [&]() {
+            int n = 0;
+            for (const auto& e : room.build_snapshot_for(1).entities) {
+                if (e.kind == NetEntityKind::Enemy && !e.alive) ++n;
+            }
+            return n;
+        };
+        REQUIRE(count_dead_enemies() <= 32);
+
+        // Advance past 12s corpse lifetime -> all dead enemy corpses cleaned up!
+        for (int i = 0; i < 130; ++i) {
+            room.tick(0.1f);
+        }
+        REQUIRE(count_dead_enemies() == 0);
+
+        // NaN throw_charge input is sanitized and never leaves an immortal NaN projectile
+        room.submit_input(1, {10, std::numeric_limits<float>::quiet_NaN(), 0.0f, InputFlags::kThrowRelease,
+                              std::numeric_limits<float>::quiet_NaN()});
+        for (int i = 0; i < 180; ++i) {
+            room.tick(1.0f / 60.0f);
+        }
+        REQUIRE(room.build_snapshot_for(1).projectiles.empty());
     }
 }

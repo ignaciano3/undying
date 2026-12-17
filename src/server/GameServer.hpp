@@ -24,6 +24,8 @@ public:
 
     GameServer(const GameServer&) = delete;
     GameServer& operator=(const GameServer&) = delete;
+    GameServer(GameServer&&) = delete;
+    GameServer& operator=(GameServer&&) = delete;
 
     bool start(std::uint16_t port_override = 0);
     void stop();
@@ -49,6 +51,7 @@ private:
 
     void handle_packet(ENetPeer* peer, const std::uint8_t* data, std::size_t size);
     void handle_disconnect(ENetPeer* peer);
+    void remove_player_from_match(std::uint32_t match_id, std::uint32_t player_id);
 
     void send_packet(ENetPeer* peer, const std::vector<std::uint8_t>& bytes, bool reliable);
     void send_error(ENetPeer* peer, const std::string& msg);

@@ -67,8 +67,8 @@ void NetworkClient::send_packet(const std::vector<std::uint8_t>& bytes, bool rel
     const enet_uint32 flags = reliable ? ENET_PACKET_FLAG_RELIABLE : ENET_PACKET_FLAG_UNSEQUENCED;
     const enet_uint8 channel = reliable ? net::kChannelReliable : net::kChannelUnreliable;
     ENetPacket* pkt = enet_packet_create(bytes.data(), bytes.size(), flags);
-    if (pkt) {
-        enet_peer_send(peer_, channel, pkt);
+    if (pkt && enet_peer_send(peer_, channel, pkt) < 0) {
+        enet_packet_destroy(pkt);
     }
 }
 
@@ -173,6 +173,10 @@ void NetworkClient::handle_packet(const std::uint8_t* data, std::size_t size) {
         }
         case net::MsgType::CombatEventMsg: {
             if (auto ev = net::decode_combat_event(data, size)) {
+                constexpr std::size_t kMaxQueuedCombatEvents = 512;
+                if (combat_events_.size() >= kMaxQueuedCombatEvents) {
+                    combat_events_.erase(combat_events_.begin());
+                }
                 combat_events_.push_back(*ev);
             }
             break;
@@ -200,7 +204,7 @@ void NetworkClient::poll() {
     }
 
     ENetEvent event{};
-    while (enet_host_service(host_, &event, 0) > 0) {
+    while (host_ && enet_host_service(host_, &event, 0) > 0) {
         switch (event.type) {
             case ENET_EVENT_TYPE_CONNECT:
                 state_ = ConnectionState::Handshaking;
@@ -210,6 +214,9 @@ void NetworkClient::poll() {
             case ENET_EVENT_TYPE_RECEIVE:
                 handle_packet(event.packet->data, event.packet->dataLength);
                 enet_packet_destroy(event.packet);
+                if (!host_) {
+                    return; // handle_packet() disconnected (e.g. rejected HelloAck)
+                }
                 break;
 
             case ENET_EVENT_TYPE_DISCONNECT:

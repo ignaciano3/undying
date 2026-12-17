@@ -1,6 +1,7 @@
 #include "net/Protocol.hpp"
 
 #include <bit>
+#include <cmath>
 #include <cstring>
 
 namespace undying::net {
@@ -10,6 +11,16 @@ namespace {
 bool consume_header(ByteReader& r, MsgType expected) noexcept {
     std::uint8_t raw_type = 0;
     return r.read_u8(raw_type) && static_cast<MsgType>(raw_type) == expected;
+}
+
+template <typename EnumT>
+bool read_enum(ByteReader& r, EnumT& out, EnumT max_valid) noexcept {
+    std::uint8_t raw = 0;
+    if (!r.read_u8(raw) || raw > static_cast<std::uint8_t>(max_valid)) {
+        return false;
+    }
+    out = static_cast<EnumT>(raw);
+    return true;
 }
 
 } // namespace
@@ -200,12 +211,10 @@ std::optional<MatchListMsg> decode_match_list(const std::uint8_t* data, std::siz
     msg.matches.reserve(count);
     for (std::uint16_t i = 0; i < count; ++i) {
         MatchSummary m;
-        std::uint8_t raw_mode = 0;
-        if (!r.read_u32(m.match_id) || !r.read_u8(raw_mode) || !r.read_string(m.map_id, 128) ||
+        if (!r.read_u32(m.match_id) || !read_enum(r, m.mode, GameMode::Campaign) || !r.read_string(m.map_id, 128) ||
             !r.read_u8(m.player_count) || !r.read_u8(m.max_players) || !r.read_bool(m.in_progress)) {
             return std::nullopt;
         }
-        m.mode = static_cast<GameMode>(raw_mode);
         msg.matches.push_back(std::move(m));
     }
     return msg;
@@ -224,12 +233,10 @@ std::vector<std::uint8_t> encode_create_match_req(const CreateMatchReq& msg) {
 std::optional<CreateMatchReq> decode_create_match_req(const std::uint8_t* data, std::size_t size) {
     ByteReader r(data, size);
     CreateMatchReq msg;
-    std::uint8_t raw_mode = 0;
-    if (!consume_header(r, MsgType::CreateMatchReq) || !r.read_u8(raw_mode) || !r.read_string(msg.map_id, 128) ||
-        !r.read_u32(msg.seed) || !r.read_string(msg.soldier_id, 64)) {
+    if (!consume_header(r, MsgType::CreateMatchReq) || !read_enum(r, msg.mode, GameMode::Campaign) ||
+        !r.read_string(msg.map_id, 128) || !r.read_u32(msg.seed) || !r.read_string(msg.soldier_id, 64)) {
         return std::nullopt;
     }
-    msg.mode = static_cast<GameMode>(raw_mode);
     return msg;
 }
 
@@ -298,14 +305,12 @@ std::vector<std::uint8_t> encode_lobby_state(const LobbyStateMsg& msg) {
 std::optional<LobbyStateMsg> decode_lobby_state(const std::uint8_t* data, std::size_t size) {
     ByteReader r(data, size);
     LobbyStateMsg msg;
-    std::uint8_t raw_mode = 0;
     std::uint8_t count = 0;
-    if (!consume_header(r, MsgType::LobbyStateMsg) || !r.read_u32(msg.match_id) || !r.read_u8(raw_mode) ||
-        !r.read_string(msg.map_id, 128) || !r.read_u32(msg.seed) || !r.read_u32(msg.host_player_id) ||
-        !r.read_bool(msg.started) || !r.read_u8(count) || count > 16) {
+    if (!consume_header(r, MsgType::LobbyStateMsg) || !r.read_u32(msg.match_id) ||
+        !read_enum(r, msg.mode, GameMode::Campaign) || !r.read_string(msg.map_id, 128) || !r.read_u32(msg.seed) ||
+        !r.read_u32(msg.host_player_id) || !r.read_bool(msg.started) || !r.read_u8(count) || count > 16) {
         return std::nullopt;
     }
-    msg.mode = static_cast<GameMode>(raw_mode);
     msg.players.reserve(count);
     for (std::uint8_t i = 0; i < count; ++i) {
         LobbyPlayerInfo p;
@@ -350,6 +355,9 @@ std::optional<ClientInputMsg> decode_client_input(const std::uint8_t* data, std:
     ClientInputMsg msg;
     if (!consume_header(r, MsgType::ClientInputMsg) || !r.read_u32(msg.input_seq) || !r.read_f32(msg.move_x) ||
         !r.read_f32(msg.move_y) || !r.read_u16(msg.flags) || !r.read_f32(msg.throw_charge)) {
+        return std::nullopt;
+    }
+    if (!std::isfinite(msg.move_x) || !std::isfinite(msg.move_y) || !std::isfinite(msg.throw_charge)) {
         return std::nullopt;
     }
     return msg;
@@ -438,18 +446,16 @@ std::vector<std::uint8_t> encode_world_snapshot(const WorldSnapshotMsg& msg) {
 std::optional<WorldSnapshotMsg> decode_world_snapshot(const std::uint8_t* data, std::size_t size) {
     ByteReader r(data, size);
     WorldSnapshotMsg msg;
-    std::uint8_t raw_phase = 0;
     std::uint8_t match_bits = 0;
     std::uint16_t ent_count = 0;
     if (!consume_header(r, MsgType::WorldSnapshotMsg) || !r.read_u32(msg.server_tick) ||
         !r.read_u32(msg.last_input_seq) || !r.read_f32(msg.elapsed_sec) || !r.read_u32(msg.kills) ||
-        !r.read_u32(msg.bullets_fired) || !r.read_u8(raw_phase) || !r.read_u16(msg.wave_number) ||
-        !r.read_u16(msg.remaining_enemies) || !r.read_f32(msg.campaign_progress) ||
+        !r.read_u32(msg.bullets_fired) || !read_enum(r, msg.director_phase, DirectorPhase::Relax) ||
+        !r.read_u16(msg.wave_number) || !r.read_u16(msg.remaining_enemies) || !r.read_f32(msg.campaign_progress) ||
         !r.read_f32(msg.extraction_timer) || !r.read_f32(msg.extraction_x) || !r.read_u8(match_bits) ||
         !r.read_u16(ent_count) || ent_count > 1024) {
         return std::nullopt;
     }
-    msg.director_phase = static_cast<DirectorPhase>(raw_phase);
     msg.match_over = (match_bits & 1U) != 0;
     msg.victory = (match_bits & 2U) != 0;
     msg.extraction_active = (match_bits & 4U) != 0;
@@ -457,22 +463,18 @@ std::optional<WorldSnapshotMsg> decode_world_snapshot(const std::uint8_t* data, 
     msg.entities.reserve(ent_count);
     for (std::uint16_t i = 0; i < ent_count; ++i) {
         NetEntityState e;
-        std::uint8_t raw_kind = 0;
-        std::uint8_t raw_anim = 0;
         std::uint8_t bits = 0;
-        std::uint8_t raw_cons = 0;
-        if (!r.read_u32(e.entity_id) || !r.read_u32(e.owner_player_id) || !r.read_u8(raw_kind) ||
-            !r.read_u16(e.content_id) || !r.read_f32(e.pos.x) || !r.read_f32(e.pos.y) || !r.read_f32(e.pos.z) ||
-            !r.read_f32(e.vel_x) || !r.read_u8(raw_anim) || !r.read_u8(bits) || !r.read_f32(e.health) ||
+        if (!r.read_u32(e.entity_id) || !r.read_u32(e.owner_player_id) ||
+            !read_enum(r, e.kind, NetEntityKind::Enemy) || !r.read_u16(e.content_id) || !r.read_f32(e.pos.x) ||
+            !r.read_f32(e.pos.y) || !r.read_f32(e.pos.z) || !r.read_f32(e.vel_x) ||
+            !read_enum(r, e.anim_state, NetAnimState::Spray) || !r.read_u8(bits) || !r.read_f32(e.health) ||
             !r.read_f32(e.max_health) || !r.read_f32(e.temp_health) || !r.read_i16(e.mag_ammo) ||
-            !r.read_i16(e.reserve_ammo) || !r.read_f32(e.hit_flash) || !r.read_u8(raw_cons) ||
-            !r.read_u8(e.downs_count) || !r.read_u8(e.frag_grenades) || !r.read_u8(e.smoke_grenades) ||
-            !r.read_f32(e.bleedout_timer) || !r.read_f32(e.revive_progress) || !r.read_f32(e.skill_cooldown) ||
-            !r.read_f32(e.shove_cooldown)) {
+            !r.read_i16(e.reserve_ammo) || !r.read_f32(e.hit_flash) ||
+            !read_enum(r, e.consumable, NetConsumableKind::PainPills) || !r.read_u8(e.downs_count) ||
+            !r.read_u8(e.frag_grenades) || !r.read_u8(e.smoke_grenades) || !r.read_f32(e.bleedout_timer) ||
+            !r.read_f32(e.revive_progress) || !r.read_f32(e.skill_cooldown) || !r.read_f32(e.shove_cooldown)) {
             return std::nullopt;
         }
-        e.kind = static_cast<NetEntityKind>(raw_kind);
-        e.anim_state = static_cast<NetAnimState>(raw_anim);
         e.facing_right = (bits & 1U) != 0;
         e.downed = (bits & 2U) != 0;
         e.alive = (bits & 4U) != 0;
@@ -480,7 +482,6 @@ std::optional<WorldSnapshotMsg> decode_world_snapshot(const std::uint8_t* data, 
         e.pinned = (bits & 16U) != 0;
         e.smoke_stunned = (bits & 32U) != 0;
         e.selected_smoke = (bits & 64U) != 0;
-        e.consumable = static_cast<NetConsumableKind>(raw_cons);
         msg.entities.push_back(e);
     }
 
@@ -491,12 +492,10 @@ std::optional<WorldSnapshotMsg> decode_world_snapshot(const std::uint8_t* data, 
     msg.projectiles.reserve(proj_count);
     for (std::uint16_t i = 0; i < proj_count; ++i) {
         NetProjectileState p;
-        std::uint8_t raw_kind = 0;
-        if (!r.read_u32(p.proj_id) || !r.read_u8(raw_kind) || !r.read_f32(p.pos.x) || !r.read_f32(p.pos.y) ||
-            !r.read_f32(p.pos.z)) {
+        if (!r.read_u32(p.proj_id) || !read_enum(r, p.kind, NetProjectileKind::VenomBall) || !r.read_f32(p.pos.x) ||
+            !r.read_f32(p.pos.y) || !r.read_f32(p.pos.z)) {
             return std::nullopt;
         }
-        p.kind = static_cast<NetProjectileKind>(raw_kind);
         msg.projectiles.push_back(p);
     }
 
@@ -507,12 +506,10 @@ std::optional<WorldSnapshotMsg> decode_world_snapshot(const std::uint8_t* data, 
     msg.hazards.reserve(haz_count);
     for (std::uint16_t i = 0; i < haz_count; ++i) {
         NetHazardZone h;
-        std::uint8_t raw_kind = 0;
-        if (!r.read_u32(h.zone_id) || !r.read_u8(raw_kind) || !r.read_f32(h.x) || !r.read_f32(h.y) ||
-            !r.read_f32(h.radius_x) || !r.read_f32(h.radius_y) || !r.read_f32(h.remaining_sec)) {
+        if (!r.read_u32(h.zone_id) || !read_enum(r, h.kind, NetHazardKind::AcidPuddle) || !r.read_f32(h.x) ||
+            !r.read_f32(h.y) || !r.read_f32(h.radius_x) || !r.read_f32(h.radius_y) || !r.read_f32(h.remaining_sec)) {
             return std::nullopt;
         }
-        h.kind = static_cast<NetHazardKind>(raw_kind);
         msg.hazards.push_back(h);
     }
 
@@ -523,11 +520,10 @@ std::optional<WorldSnapshotMsg> decode_world_snapshot(const std::uint8_t* data, 
     msg.pickups.reserve(pk_count);
     for (std::uint16_t i = 0; i < pk_count; ++i) {
         NetPickupState pk;
-        std::uint8_t raw_kind = 0;
-        if (!r.read_u32(pk.pickup_id) || !r.read_u8(raw_kind) || !r.read_f32(pk.x) || !r.read_f32(pk.y)) {
+        if (!r.read_u32(pk.pickup_id) || !read_enum(r, pk.kind, NetPickupKind::GrenadePack) || !r.read_f32(pk.x) ||
+            !r.read_f32(pk.y)) {
             return std::nullopt;
         }
-        pk.kind = static_cast<NetPickupKind>(raw_kind);
         msg.pickups.push_back(pk);
     }
     return msg;
@@ -549,13 +545,11 @@ std::vector<std::uint8_t> encode_combat_event(const CombatEventMsg& msg) {
 std::optional<CombatEventMsg> decode_combat_event(const std::uint8_t* data, std::size_t size) {
     ByteReader r(data, size);
     CombatEventMsg msg;
-    std::uint8_t raw_kind = 0;
-    if (!consume_header(r, MsgType::CombatEventMsg) || !r.read_u8(raw_kind) || !r.read_f32(msg.pos.x) ||
-        !r.read_f32(msg.pos.y) || !r.read_f32(msg.pos.z) || !r.read_f32(msg.target_x) || !r.read_f32(msg.radius) ||
-        !r.read_u8(msg.flags)) {
+    if (!consume_header(r, MsgType::CombatEventMsg) || !read_enum(r, msg.kind, CombatEventKind::ExtractionStarted) ||
+        !r.read_f32(msg.pos.x) || !r.read_f32(msg.pos.y) || !r.read_f32(msg.pos.z) || !r.read_f32(msg.target_x) ||
+        !r.read_f32(msg.radius) || !r.read_u8(msg.flags)) {
         return std::nullopt;
     }
-    msg.kind = static_cast<CombatEventKind>(raw_kind);
     return msg;
 }
 
@@ -581,13 +575,11 @@ bool read_lb_list(ByteReader& r, std::vector<LeaderboardEntry>& out) {
     out.reserve(count);
     for (std::uint16_t i = 0; i < count; ++i) {
         LeaderboardEntry e;
-        std::uint8_t raw_mode = 0;
-        if (!r.read_string(e.squad_names, 160) || !r.read_u8(raw_mode) || !r.read_bool(e.victory) ||
+        if (!r.read_string(e.squad_names, 160) || !read_enum(r, e.mode, GameMode::Campaign) || !r.read_bool(e.victory) ||
             !r.read_f32(e.elapsed_sec) || !r.read_u32(e.kills) || !r.read_u32(e.bullets_fired) ||
             !r.read_u32(e.seed)) {
             return false;
         }
-        e.mode = static_cast<GameMode>(raw_mode);
         out.push_back(std::move(e));
     }
     return true;
@@ -655,14 +647,12 @@ std::vector<std::uint8_t> encode_match_result(const MatchResultMsg& msg) {
 std::optional<MatchResultMsg> decode_match_result(const std::uint8_t* data, std::size_t size) {
     ByteReader r(data, size);
     MatchResultMsg msg;
-    std::uint8_t raw_mode = 0;
-    if (!consume_header(r, MsgType::MatchResultMsg) || !r.read_u8(raw_mode) || !r.read_bool(msg.victory) ||
-        !r.read_f32(msg.elapsed_sec) || !r.read_u32(msg.kills) || !r.read_u32(msg.bullets_fired) ||
-        !r.read_u32(msg.rank_time) || !r.read_u32(msg.rank_kills) || !r.read_u32(msg.rank_bullets) ||
-        !read_all_lb(r, msg.leaderboards)) {
+    if (!consume_header(r, MsgType::MatchResultMsg) || !read_enum(r, msg.mode, GameMode::Campaign) ||
+        !r.read_bool(msg.victory) || !r.read_f32(msg.elapsed_sec) || !r.read_u32(msg.kills) ||
+        !r.read_u32(msg.bullets_fired) || !r.read_u32(msg.rank_time) || !r.read_u32(msg.rank_kills) ||
+        !r.read_u32(msg.rank_bullets) || !read_all_lb(r, msg.leaderboards)) {
         return std::nullopt;
     }
-    msg.mode = static_cast<GameMode>(raw_mode);
     return msg;
 }
 
@@ -678,12 +668,10 @@ std::vector<std::uint8_t> encode_cheat_cmd_req(const CheatCmdReq& msg) {
 std::optional<CheatCmdReq> decode_cheat_cmd_req(const std::uint8_t* data, std::size_t size) {
     ByteReader r(data, size);
     CheatCmdReq msg;
-    std::uint8_t raw_action = 0;
-    if (!consume_header(r, MsgType::CheatCmdReq) || !r.read_u8(raw_action) || !r.read_string(msg.target_id, 64) ||
-        !r.read_u32(msg.param)) {
+    if (!consume_header(r, MsgType::CheatCmdReq) || !read_enum(r, msg.action, CheatAction::TriggerExtraction) ||
+        !r.read_string(msg.target_id, 64) || !r.read_u32(msg.param)) {
         return std::nullopt;
     }
-    msg.action = static_cast<CheatAction>(raw_action);
     return msg;
 }
 

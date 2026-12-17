@@ -31,7 +31,17 @@ int main(int argc, char* argv[]) {
         } else if (arg == "--config" && i + 1 < argc) {
             config_dir = argv[++i];
         } else if (arg == "--port" && i + 1 < argc) {
-            port_override = static_cast<std::uint16_t>(std::stoi(argv[++i]));
+            try {
+                const int parsed = std::stoi(argv[++i]);
+                if (parsed < 1 || parsed > 65535) {
+                    std::cerr << "[undying_server] Invalid --port value (must be 1..65535).\n";
+                    return 1;
+                }
+                port_override = static_cast<std::uint16_t>(parsed);
+            } catch (const std::exception&) {
+                std::cerr << "[undying_server] Invalid --port value (expected integer).\n";
+                return 1;
+            }
         } else if (arg == "--help" || arg == "-h") {
             std::cout << "Usage: undying_server [--config <dir>] [--port <udp_port>] [--check-config]\n";
             return 0;

@@ -45,6 +45,7 @@ struct ClientApp {
     SDL_Renderer* renderer = nullptr;
     bool enet_ready = false;
     bool ttf_ready = false;
+    bool mix_ready = false;
     bool imgui_ready = false;
     std::uint64_t last_ticks_ns = 0;
 
@@ -554,7 +555,8 @@ void draw_lobby_room_ui(ClientApp& app) {
 } // namespace
 
 SDL_AppResult SDL_AppInit(void** appstate, int /*argc*/, char* /*argv*/[]) {
-    auto app = std::make_unique<ClientApp>();
+    auto* app = new ClientApp();
+    *appstate = app; // SDL_AppQuit always runs on exit/failure and tears down initialized subsystems
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
@@ -571,6 +573,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int /*argc*/, char* /*argv*/[]) {
         SDL_Log("MIX_Init failed: %s", SDL_GetError());
         return SDL_APP_FAILURE;
     }
+    app->mix_ready = true;
 
     if (enet_initialize() != 0) {
         SDL_Log("enet_initialize failed");
@@ -643,7 +646,6 @@ SDL_AppResult SDL_AppInit(void** appstate, int /*argc*/, char* /*argv*/[]) {
     }
 
     app->last_ticks_ns = SDL_GetTicksNS();
-    *appstate = app.release();
     return SDL_APP_CONTINUE;
 }
 
@@ -774,25 +776,39 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
 
 void SDL_AppQuit(void* appstate, SDL_AppResult /*result*/) {
     std::unique_ptr<ClientApp> app(static_cast<ClientApp*>(appstate));
-    if (app) {
-        app->net.disconnect();
-        app->multiplayer.reset();
-        app->sandbox.reset();
-        app->renderer_25d.reset();
-        app->textures.reset();
-        app->audio.shutdown();
-
-        if (app->imgui_ready) {
-            ImGui_ImplSDLRenderer3_Shutdown();
-            ImGui_ImplSDL3_Shutdown();
-            ImGui::DestroyContext();
-        }
-        if (app->enet_ready) {
-            enet_deinitialize();
-        }
-        if (app->ttf_ready) {
-            TTF_Quit();
-        }
+    if (!app) {
+        return;
     }
-    MIX_Quit();
+
+    app->net.disconnect();
+    app->multiplayer.reset();
+    app->sandbox.reset();
+    app->menu_zombies.clear();
+    app->menu_enemy_sprites.clear();
+    app->renderer_25d.reset();
+    app->textures.reset();
+    app->audio.shutdown();
+
+    if (app->imgui_ready) {
+        ImGui_ImplSDLRenderer3_Shutdown();
+        ImGui_ImplSDL3_Shutdown();
+        ImGui::DestroyContext();
+    }
+    if (app->renderer) {
+        SDL_DestroyRenderer(app->renderer);
+        app->renderer = nullptr;
+    }
+    if (app->window) {
+        SDL_DestroyWindow(app->window);
+        app->window = nullptr;
+    }
+    if (app->enet_ready) {
+        enet_deinitialize();
+    }
+    if (app->mix_ready) {
+        MIX_Quit();
+    }
+    if (app->ttf_ready) {
+        TTF_Quit();
+    }
 }

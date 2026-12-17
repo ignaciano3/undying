@@ -6,6 +6,7 @@
 #include "net/Protocol.hpp"
 
 #include <filesystem>
+#include <limits>
 
 using namespace undying;
 using namespace undying::net;
@@ -162,6 +163,23 @@ TEST_CASE("Protocol safely rejects empty, truncated, or corrupted buffers", "[ne
     for (std::size_t trunc = 0; trunc < full.size(); ++trunc) {
         REQUIRE_FALSE(decode_hello_req(full.data(), trunc).has_value());
     }
+
+    // Out-of-range enum bytes must be rejected
+    auto bad_create = encode_create_match_req({GameMode::Survival, "war_street_arena", 1, "idf"});
+    bad_create[1] = 99; // invalid GameMode
+    REQUIRE_FALSE(decode_create_match_req(bad_create.data(), bad_create.size()).has_value());
+
+    auto bad_cheat = encode_cheat_cmd_req({CheatAction::ToggleGodMode, "", 0});
+    bad_cheat[1] = 200; // invalid CheatAction
+    REQUIRE_FALSE(decode_cheat_cmd_req(bad_cheat.data(), bad_cheat.size()).has_value());
+
+    // Non-finite floats in ClientInputMsg (NaN / Inf) must be rejected
+    const auto nan_input = encode_client_input({1, 0.0f, 0.0f, InputFlags::kThrowRelease,
+                                                std::numeric_limits<float>::quiet_NaN()});
+    REQUIRE_FALSE(decode_client_input(nan_input.data(), nan_input.size()).has_value());
+
+    const auto inf_input = encode_client_input({2, std::numeric_limits<float>::infinity(), 0.0f, 0, 0.0f});
+    REQUIRE_FALSE(decode_client_input(inf_input.data(), inf_input.size()).has_value());
 }
 
 TEST_CASE("Authoritative MatchRoom enforces lobby rules and simulates player movement & shooting", "[server][match]") {

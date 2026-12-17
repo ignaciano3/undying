@@ -28,6 +28,8 @@ public:
 
     NetworkClient(const NetworkClient&) = delete;
     NetworkClient& operator=(const NetworkClient&) = delete;
+    NetworkClient(NetworkClient&&) = delete;
+    NetworkClient& operator=(NetworkClient&&) = delete;
 
     bool connect(std::string_view host, std::uint16_t port, std::uint64_t manifest_hash, std::string player_name);
     void disconnect();

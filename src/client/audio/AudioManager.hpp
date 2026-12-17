@@ -23,6 +23,8 @@ public:
 
     AudioManager(const AudioManager&) = delete;
     AudioManager& operator=(const AudioManager&) = delete;
+    AudioManager(AudioManager&&) = delete;
+    AudioManager& operator=(AudioManager&&) = delete;
 
     bool initialize(const AudioConfig& config, std::filesystem::path base_path);
     void shutdown();

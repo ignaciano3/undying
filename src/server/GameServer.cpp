@@ -60,8 +60,8 @@ void GameServer::send_packet(ENetPeer* peer, const std::vector<std::uint8_t>& by
     const enet_uint32 flags = reliable ? ENET_PACKET_FLAG_RELIABLE : ENET_PACKET_FLAG_UNSEQUENCED;
     const enet_uint8 channel = reliable ? net::kChannelReliable : net::kChannelUnreliable;
     ENetPacket* pkt = enet_packet_create(bytes.data(), bytes.size(), flags);
-    if (pkt) {
-        enet_peer_send(peer, channel, pkt);
+    if (pkt && enet_peer_send(peer, channel, pkt) < 0) {
+        enet_packet_destroy(pkt);
     }
 }
 
@@ -164,6 +164,21 @@ void GameServer::dispatch_match_result_if_needed(MatchRoom& room) {
     }
 }
 
+void GameServer::remove_player_from_match(std::uint32_t match_id, std::uint32_t player_id) {
+    if (match_id == 0) {
+        return;
+    }
+    if (auto mit = matches_.find(match_id); mit != matches_.end()) {
+        mit->second->remove_player(player_id);
+        if (mit->second->empty()) {
+            std::cout << "[GameServer] Closing empty match #" << match_id << ".\n";
+            matches_.erase(mit);
+        } else {
+            broadcast_lobby_state(*mit->second);
+        }
+    }
+}
+
 void GameServer::handle_disconnect(ENetPeer* peer) {
     auto it = sessions_.find(peer);
     if (it == sessions_.end()) {
@@ -173,18 +188,7 @@ void GameServer::handle_disconnect(ENetPeer* peer) {
     const std::uint32_t mid = it->second.match_id;
     std::cout << "[GameServer] Player " << pid << " (" << it->second.name << ") disconnected.\n";
     sessions_.erase(it);
-
-    if (mid != 0) {
-        if (auto mit = matches_.find(mid); mit != matches_.end()) {
-            mit->second->remove_player(pid);
-            if (mit->second->empty()) {
-                std::cout << "[GameServer] Closing empty match #" << mid << ".\n";
-                matches_.erase(mit);
-            } else {
-                broadcast_lobby_state(*mit->second);
-            }
-        }
-    }
+    remove_player_from_match(mid, pid);
 }
 
 void GameServer::handle_packet(ENetPeer* peer, const std::uint8_t* data, std::size_t size) {
@@ -261,15 +265,9 @@ void GameServer::handle_packet(ENetPeer* peer, const std::uint8_t* data, std::si
 
             // Leave any prior match first
             if (sess->match_id != 0) {
-                if (auto old_it = matches_.find(sess->match_id); old_it != matches_.end()) {
-                    old_it->second->remove_player(sess->player_id);
-                    if (old_it->second->empty()) {
-                        matches_.erase(old_it);
-                    } else {
-                        broadcast_lobby_state(*old_it->second);
-                    }
-                }
+                const std::uint32_t old_mid = sess->match_id;
                 sess->match_id = 0;
+                remove_player_from_match(old_mid, sess->player_id);
             }
 
             std::uint32_t seed = req->seed;
@@ -300,6 +298,12 @@ void GameServer::handle_packet(ENetPeer* peer, const std::uint8_t* data, std::si
                 send_error(peer, "Invalid JoinMatchReq.");
                 return;
             }
+            if (sess->match_id == req->match_id) {
+                if (auto mit = matches_.find(req->match_id); mit != matches_.end()) {
+                    broadcast_lobby_state(*mit->second);
+                }
+                return;
+            }
             auto mit = matches_.find(req->match_id);
             if (mit == matches_.end()) {
                 send_error(peer, "Match #" + std::to_string(req->match_id) + " not found.");
@@ -310,9 +314,15 @@ void GameServer::handle_packet(ENetPeer* peer, const std::uint8_t* data, std::si
                 send_error(peer, err);
                 return;
             }
+            const std::uint32_t old_mid = sess->match_id;
             sess->match_id = req->match_id;
+            if (old_mid != 0 && old_mid != req->match_id) {
+                remove_player_from_match(old_mid, sess->player_id);
+            }
             std::cout << "[GameServer] Player " << sess->name << " joined match #" << req->match_id << ".\n";
-            broadcast_lobby_state(*mit->second);
+            if (auto joined_it = matches_.find(req->match_id); joined_it != matches_.end()) {
+                broadcast_lobby_state(*joined_it->second);
+            }
             break;
         }
 
@@ -322,14 +332,7 @@ void GameServer::handle_packet(ENetPeer* peer, const std::uint8_t* data, std::si
             }
             const std::uint32_t mid = sess->match_id;
             sess->match_id = 0;
-            if (auto mit = matches_.find(mid); mit != matches_.end()) {
-                mit->second->remove_player(sess->player_id);
-                if (mit->second->empty()) {
-                    matches_.erase(mit);
-                } else {
-                    broadcast_lobby_state(*mit->second);
-                }
-            }
+            remove_player_from_match(mid, sess->player_id);
             break;
         }
 

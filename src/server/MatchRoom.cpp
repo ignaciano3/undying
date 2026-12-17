@@ -139,6 +139,7 @@ bool MatchRoom::start_match(std::string& error_out) {
     hazards_.clear();
     pickups_.clear();
     pending_events_.clear();
+    deferred_spawns_.clear();
     campaign_loot_anchors_.clear();
     extraction_active_ = false;
     extraction_timer_ = 0.0f;
@@ -481,14 +482,20 @@ void MatchRoom::submit_input(std::uint32_t player_id, const net::ClientInputMsg&
     if (it == inputs_.end()) return;
     if (it->second.has_input && input.input_seq < it->second.latest.input_seq) return;
 
+    // Sanitize floats against NaN/Inf poisoning from untrusted/corrupted packets
+    net::ClientInputMsg clean = input;
+    clean.move_x = std::isfinite(clean.move_x) ? std::clamp(clean.move_x, -1.0f, 1.0f) : 0.0f;
+    clean.move_y = std::isfinite(clean.move_y) ? std::clamp(clean.move_y, -1.0f, 1.0f) : 0.0f;
+    clean.throw_charge = std::isfinite(clean.throw_charge) ? std::clamp(clean.throw_charge, 0.0f, 1.0f) : 0.0f;
+
     constexpr std::uint16_t kEdgeMask =
         net::InputFlags::kReload | net::InputFlags::kShove | net::InputFlags::kThrowRelease |
         net::InputFlags::kSwitchWeapon | net::InputFlags::kHealSelf | net::InputFlags::kCycleGrenade;
-    it->second.latched_edges |= (input.flags & kEdgeMask);
-    if ((input.flags & net::InputFlags::kThrowRelease) != 0) {
-        it->second.latched_throw_charge = std::clamp(input.throw_charge, 0.0f, 1.0f);
+    it->second.latched_edges |= (clean.flags & kEdgeMask);
+    if ((clean.flags & net::InputFlags::kThrowRelease) != 0) {
+        it->second.latched_throw_charge = clean.throw_charge;
     }
-    it->second.latest = input;
+    it->second.latest = clean;
     it->second.has_input = true;
 }
 
@@ -1303,7 +1310,8 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
             pending_events_.push_back({net::CombatEventKind::WitchScream, enemy.pos, 0.0f, 220.0f, 0});
             if (director_) {
                 const int horde_n = static_cast<int>(enemy_param(*edef, "scream_horde_size", 6.0f));
-                spawn_from_director(director_->trigger_witch_horde(horde_n, collect_telemetry()));
+                auto horde = director_->trigger_witch_horde(horde_n, collect_telemetry());
+                deferred_spawns_.insert(deferred_spawns_.end(), horde.begin(), horde.end());
             }
             return;
         }
@@ -1471,6 +1479,44 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
         enemy.anim = net::NetAnimState::Idle;
     } else {
         enemy.anim = (move_spd > walk_spd * 1.15f) ? net::NetAnimState::Run : net::NetAnimState::Walk;
+    }
+}
+
+void MatchRoom::cleanup_expired_corpses(float dt) {
+    constexpr float kCorpseLifetimeSec = 12.0f;
+    constexpr std::size_t kMaxDeadEnemyCorpses = 32;
+
+    std::size_t dead_enemies = 0;
+    for (auto& a : actors_) {
+        if (a.kind == net::NetEntityKind::Enemy && !a.alive) {
+            a.corpse_timer += dt;
+            ++dead_enemies;
+        }
+    }
+
+    std::erase_if(actors_, [&](const SimActor& a) {
+        return a.kind == net::NetEntityKind::Enemy && !a.alive && a.corpse_timer >= kCorpseLifetimeSec;
+    });
+
+    if (dead_enemies > kMaxDeadEnemyCorpses) {
+        std::size_t remaining_dead = 0;
+        for (const auto& a : actors_) {
+            if (a.kind == net::NetEntityKind::Enemy && !a.alive) ++remaining_dead;
+        }
+        // Evict oldest enemy corpses first so snapshots stay compact well below the 512-entity cap
+        while (remaining_dead > kMaxDeadEnemyCorpses) {
+            auto oldest = actors_.end();
+            for (auto it = actors_.begin(); it != actors_.end(); ++it) {
+                if (it->kind == net::NetEntityKind::Enemy && !it->alive) {
+                    if (oldest == actors_.end() || it->corpse_timer > oldest->corpse_timer) {
+                        oldest = it;
+                    }
+                }
+            }
+            if (oldest == actors_.end()) break;
+            actors_.erase(oldest);
+            --remaining_dead;
+        }
     }
 }
 
@@ -1674,6 +1720,12 @@ void MatchRoom::tick(float dt) {
         }
     }
 
+    // Drain any deferred spawns (e.g. Witch horde screams) safely outside the actor loop
+    if (!deferred_spawns_.empty()) {
+        spawn_from_director(deferred_spawns_);
+        deferred_spawns_.clear();
+    }
+
     // Decay revive progress when no teammate is actively holding E
     for (auto& a : actors_) {
         if (a.kind == net::NetEntityKind::Soldier && a.downed && !a.being_revived_this_tick) {
@@ -1694,8 +1746,9 @@ void MatchRoom::tick(float dt) {
         }
     }
 
-    // 4. Update ground hazard zones (Smoke Clouds & Acid Puddles)
+    // 4. Update ground hazard zones (Smoke Clouds & Acid Puddles) and clean up old enemy corpses
     update_hazards(dt);
+    cleanup_expired_corpses(dt);
 
     // 5. Campaign extraction holdout & victory / squad wipe check
     update_campaign_extraction(dt);

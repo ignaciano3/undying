@@ -26,6 +26,8 @@ public:
 
     TextureCache(const TextureCache&) = delete;
     TextureCache& operator=(const TextureCache&) = delete;
+    TextureCache(TextureCache&&) = delete;
+    TextureCache& operator=(TextureCache&&) = delete;
 
     /// Loads a PNG relative to base_path (cached by path).
     const TextureEntry* load(const std::filesystem::path& relative_path,

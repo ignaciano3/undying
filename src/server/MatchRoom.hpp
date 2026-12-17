@@ -118,6 +118,7 @@ private:
         float shove_cooldown = 0.0f;
         float skill_cooldown = 0.0f;
         float hit_flash = 0.0f;
+        float corpse_timer = 0.0f;
 
         bool alerted = false;
         bool guarding = false;          // Spear frontal Protect stance
@@ -201,6 +202,7 @@ private:
 
     void update_enemy_ai(SimActor& enemy, float dt);
     void update_hazards(float dt);
+    void cleanup_expired_corpses(float dt);
     void detonate_projectile(const SimProjectile& proj);
     void check_match_end();
 
@@ -243,6 +245,7 @@ private:
     std::vector<SimHazardZone> hazards_;
     std::vector<SimPickup> pickups_;
     std::vector<net::CombatEventMsg> pending_events_;
+    std::vector<SpawnRequest> deferred_spawns_;
 };
 
 } // namespace undying::server
