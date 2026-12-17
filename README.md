@@ -1,0 +1,66 @@
+# Undying
+
+A 2.5D cooperative zombie survival shooter built in **ISO C++23** with **SDL3**, **SDL3_mixer**, **SDL3_ttf**, **Dear ImGui**, **ENet**, **yaml-cpp**, and **Catch2**.
+
+See [docs/GAME_REQUIREMENTS.md](docs/GAME_REQUIREMENTS.md) for the full Game Requirements Document.
+
+## Cloning & Building (Portable on Any Machine)
+
+All third-party libraries are vendored as git submodules under `vendor/` (including SDL3's vendored FreeType and built-in MP3/OGG/WAV/FLAC audio decoders), so no pre-installed game libraries are required beyond CMake and a C++23 compiler (and standard platform display/audio dev headers on Linux).
+
+```bash
+git clone --recursive <repo-url>
+cd undying
+
+# If you cloned without --recursive:
+git submodule update --init --recursive --depth 1
+
+# Configure & build all targets (common, server, client, tests)
+cmake -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo
+cmake --build build -j
+
+# Run automated tests
+ctest --test-dir build --output-on-failure
+```
+
+## Running
+
+```bash
+# Headless authoritative server (default UDP port 7777, configured in config/server.yaml)
+./build/src/server/undying_server
+
+# SDL3 game client (1920x1080 default, configured in config/client.yaml)
+./build/src/client/undying_client
+```
+
+## Controls
+
+| Action | Key(s) |
+| :--- | :--- |
+| Move (2.5D X/Y) | `W A S D` or Arrow Keys |
+| Sprint | `Shift` |
+| Shoot | `J` or `Space` |
+| Reload | `R` |
+| Melee Kick / Shove | `K` or `F` |
+| Frag / Smoke Grenade or P90 Airstrike | Hold & Release `G` (`Tab` / `C` to cycle Frag/Smoke) |
+| Switch Primary / Infinite Sidearm | `Q` |
+| Pickup / Hold to Revive or Heal Ally | `E` |
+| Use Medkit / Pain Pills | `H` |
+| Match Controls, Audio & Developer Cheats | `F1` (`enable_cheats: true` in `config/server.yaml`) |
+| Toggle 2.5D Footprint Debug Overlay | `F2` |
+
+## Game Modes & Persistent Leaderboards
+
+- **Clear the Zone**: Push right through escalating waves (including a guaranteed passive Witch) to eliminate all infected. Victorious runs are ranked by **Fastest Clear Time**, **Top Infected Killed**, and **Top Bullets Fired**.
+- **Survival**: Endless AI Director waves with progressive special infected unlocks and periodic supply drops. Ranked by **Longest Survival Time**, **Top Infected Killed**, and **Top Bullets Fired**.
+- **Campaign**: Seeded procedural multi-chunk street run from Safe Room to an Extraction holdout finale. Victorious extractions are ranked by **Fastest Extraction**, **Top Infected Killed**, and **Top Bullets Fired**.
+
+## Extending Content
+
+All soldiers, weapons, enemies, maps, chunks, gameplay tuning, SFX, and music playlists are data-driven via YAML under `config/`:
+- `config/soldiers/*.yaml`
+- `config/weapons/*.yaml`
+- `config/enemies/*.yaml`
+- `config/maps/*.yaml` & `config/chunks/*.yaml`
+- `config/gameplay.yaml`, `config/server.yaml`, `config/client.yaml`
+- `config/audio.yaml` (drop custom music tracks into `media/music/` or SFX into `media/sfx/`)

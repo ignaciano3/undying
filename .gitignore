@@ -1,0 +1,20 @@
+# Build directories
+/build/
+/cmake-build-*/
+/out/
+
+# IDE / Editor files
+/.idea/
+/.vscode/
+*.swp
+*.swo
+*~
+
+# OS artifacts
+.DS_Store
+Thumbs.db
+
+# Runtime persistence / logs / ImGui layout
+/data/
+*.log
+imgui.ini
