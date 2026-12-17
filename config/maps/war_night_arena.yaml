@@ -6,6 +6,10 @@ width: 5760.0
 road_y_min: 905.0
 road_y_max: 1055.0
 circular_wrap: false
+threat:
+  spawn_mult: 1.10
+  special_cap_mult: 1.00
+  loot_mult: 0.95
 layers:
   - bright: media/backgrounds/War4/Bright/sky.png
     pale: media/backgrounds/War4/Pale/sky.png

@@ -29,6 +29,7 @@ public:
     const EnemyDef* find_enemy(std::string_view id) const noexcept;
     const MapDef* find_map(std::string_view id) const noexcept;
     const ChunkDef* find_chunk(std::string_view id) const noexcept;
+    const DifficultyPreset& difficulty_preset(std::size_t index) const noexcept;
 
     const SoldierDef* find_soldier_by_id(ContentId runtime_id) const noexcept {
         return (runtime_id >= 1 && runtime_id <= soldiers_.size()) ? &soldiers_[runtime_id - 1] : nullptr;

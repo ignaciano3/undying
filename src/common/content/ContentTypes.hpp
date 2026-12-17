@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <unordered_map>
@@ -86,6 +87,26 @@ struct ObstaclePlacement {
     bool blocks_bullets = false;
 };
 
+struct ThreatDef {
+    float spawn_mult = 1.0f;
+    float special_cap_mult = 1.0f;
+    float loot_mult = 1.0f;
+};
+
+struct DifficultyPreset {
+    float spawn_count_mult = 1.0f;
+    float hp_mult = 1.0f;
+    float speed_mult = 1.0f;
+    float damage_mult = 1.0f;
+    float special_cap_mult = 1.0f;
+    float special_cooldown_mult = 1.0f;
+    float spawn_cooldown_mult = 1.0f;
+    std::array<float, 3> special_unlock_sec{20.0f, 38.0f, 55.0f};
+    float special_intro_progress = 0.28f;
+    float witch_intro_progress = 0.80f;
+    float loot_mult = 1.0f;
+};
+
 struct MapDef {
     ContentId runtime_id = 0;
     std::string id;
@@ -98,6 +119,7 @@ struct MapDef {
     bool circular_wrap = false;
     std::vector<ParallaxLayerDef> layers;
     std::vector<ObstaclePlacement> obstacles;
+    ThreatDef threat{};
 };
 
 struct ChunkDef {
@@ -150,6 +172,7 @@ struct GameplayConfig {
     float shove_damage = 25.0f;
     float shove_knockback = 260.0f;
     float friendly_fire_grenade_multiplier = 0.5f;
+    std::array<DifficultyPreset, 4> difficulties{};
 };
 
 /// Extensible player loadout payload (ready to carry unlocked skill tree nodes in the future).

@@ -82,4 +82,45 @@ TEST_CASE("ContentRegistry loads all modular YAML manifests deterministically", 
             REQUIRE(std::filesystem::exists(repo_root / sfx_path));
         }
     }
+
+    SECTION("Difficulty presets and map threat load from YAML") {
+        const auto& normal = reg_a.difficulty_preset(1);
+        REQUIRE(normal.spawn_count_mult == Catch::Approx(1.0f));
+        REQUIRE(normal.hp_mult == Catch::Approx(1.0f));
+        REQUIRE(normal.special_unlock_sec[0] == Catch::Approx(20.0f));
+
+        const auto& easy = reg_a.difficulty_preset(0);
+        REQUIRE(easy.spawn_count_mult == Catch::Approx(0.70f));
+        REQUIRE(easy.loot_mult == Catch::Approx(1.25f));
+
+        const auto& hard = reg_a.difficulty_preset(2);
+        REQUIRE(hard.hp_mult == Catch::Approx(1.25f));
+        REQUIRE(hard.witch_intro_progress == Catch::Approx(0.50f));
+
+        const auto& nightmare = reg_a.difficulty_preset(3);
+        REQUIRE(nightmare.spawn_count_mult == Catch::Approx(1.55f));
+        REQUIRE(nightmare.hp_mult == Catch::Approx(1.55f));
+        REQUIRE(nightmare.special_unlock_sec[0] == Catch::Approx(0.0f));
+        REQUIRE(nightmare.witch_intro_progress == Catch::Approx(0.0f));
+        REQUIRE(nightmare.loot_mult == Catch::Approx(0.60f));
+
+        const DifficultyPreset defaults{};
+        REQUIRE(defaults.hp_mult == Catch::Approx(1.0f)); // missing block -> Normal values
+        REQUIRE(defaults.special_unlock_sec[0] == Catch::Approx(20.0f));
+
+        REQUIRE(reg_a.find_map("war_street_arena")->threat.spawn_mult == Catch::Approx(1.00f));
+        REQUIRE(reg_a.find_map("war_street_arena")->threat.loot_mult == Catch::Approx(1.00f));
+        REQUIRE(reg_a.find_map("war_night_arena")->threat.spawn_mult == Catch::Approx(1.10f));
+        REQUIRE(reg_a.find_map("war_night_arena")->threat.loot_mult == Catch::Approx(0.95f));
+        REQUIRE(reg_a.find_map("war_industrial_arena")->threat.spawn_mult == Catch::Approx(1.25f));
+        REQUIRE(reg_a.find_map("war_industrial_arena")->threat.loot_mult == Catch::Approx(0.85f));
+        REQUIRE(reg_a.find_map("war_sunset_arena")->threat.spawn_mult == Catch::Approx(1.40f));
+        REQUIRE(reg_a.find_map("war_sunset_arena")->threat.special_cap_mult == Catch::Approx(1.15f));
+        REQUIRE(reg_a.find_map("war_sunset_arena")->threat.loot_mult == Catch::Approx(0.75f));
+
+        REQUIRE(reg_a.maps()[0].id == "war_street_arena");
+        REQUIRE(reg_a.maps()[1].id == "war_night_arena");
+        REQUIRE(reg_a.maps()[2].id == "war_industrial_arena");
+        REQUIRE(reg_a.maps()[3].id == "war_sunset_arena");
+    }
 }

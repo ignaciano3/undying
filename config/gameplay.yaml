@@ -14,3 +14,54 @@ shove_cooldown_sec: 0.35
 shove_damage: 25.0
 shove_knockback: 260.0
 friendly_fire_grenade_multiplier: 0.5
+
+# Difficulty presets (easy / normal / hard / nightmare)
+difficulty:
+  easy:
+    spawn_count_mult: 0.70
+    hp_mult: 0.90
+    speed_mult: 0.90
+    damage_mult: 0.85
+    special_cap_mult: 0.50
+    special_cooldown_mult: 1.60
+    spawn_cooldown_mult: 1.25
+    special_unlock_sec: [40.0, 80.0, 130.0]
+    special_intro_progress: 0.45
+    witch_intro_progress: 0.90
+    loot_mult: 1.25
+  normal:
+    spawn_count_mult: 1.00
+    hp_mult: 1.00
+    speed_mult: 1.00
+    damage_mult: 1.00
+    special_cap_mult: 1.00
+    special_cooldown_mult: 1.00
+    spawn_cooldown_mult: 1.00
+    special_unlock_sec: [20.0, 38.0, 55.0]
+    special_intro_progress: 0.28
+    witch_intro_progress: 0.80
+    loot_mult: 1.00
+  hard:
+    spawn_count_mult: 1.30
+    hp_mult: 1.25
+    speed_mult: 1.08
+    damage_mult: 1.10
+    special_cap_mult: 1.30
+    special_cooldown_mult: 0.75
+    spawn_cooldown_mult: 0.85
+    special_unlock_sec: [8.0, 20.0, 32.0]
+    special_intro_progress: 0.12
+    witch_intro_progress: 0.50
+    loot_mult: 0.80
+  nightmare:
+    spawn_count_mult: 1.55
+    hp_mult: 1.55
+    speed_mult: 1.15
+    damage_mult: 1.20
+    special_cap_mult: 1.60
+    special_cooldown_mult: 0.55
+    spawn_cooldown_mult: 0.70
+    special_unlock_sec: [0.0, 0.0, 0.0]
+    special_intro_progress: 0.00
+    witch_intro_progress: 0.00
+    loot_mult: 0.60

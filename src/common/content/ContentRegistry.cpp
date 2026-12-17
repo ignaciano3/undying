@@ -70,6 +70,40 @@ std::vector<ObstaclePlacement> parse_obstacles(const YAML::Node& node) {
     return result;
 }
 
+ThreatDef parse_threat(const YAML::Node& node) {
+    ThreatDef threat;
+    if (!node || !node.IsMap()) {
+        return threat;
+    }
+    threat.spawn_mult = read_or<float>(node, "spawn_mult", threat.spawn_mult);
+    threat.special_cap_mult = read_or<float>(node, "special_cap_mult", threat.special_cap_mult);
+    threat.loot_mult = read_or<float>(node, "loot_mult", threat.loot_mult);
+    return threat;
+}
+
+DifficultyPreset parse_difficulty_preset(const YAML::Node& node) {
+    DifficultyPreset preset; // Normal defaults
+    if (!node || !node.IsMap()) {
+        return preset;
+    }
+    preset.spawn_count_mult = read_or<float>(node, "spawn_count_mult", preset.spawn_count_mult);
+    preset.hp_mult = read_or<float>(node, "hp_mult", preset.hp_mult);
+    preset.speed_mult = read_or<float>(node, "speed_mult", preset.speed_mult);
+    preset.damage_mult = read_or<float>(node, "damage_mult", preset.damage_mult);
+    preset.special_cap_mult = read_or<float>(node, "special_cap_mult", preset.special_cap_mult);
+    preset.special_cooldown_mult = read_or<float>(node, "special_cooldown_mult", preset.special_cooldown_mult);
+    preset.spawn_cooldown_mult = read_or<float>(node, "spawn_cooldown_mult", preset.spawn_cooldown_mult);
+    preset.special_intro_progress = read_or<float>(node, "special_intro_progress", preset.special_intro_progress);
+    preset.witch_intro_progress = read_or<float>(node, "witch_intro_progress", preset.witch_intro_progress);
+    preset.loot_mult = read_or<float>(node, "loot_mult", preset.loot_mult);
+    if (const auto seq = node["special_unlock_sec"]; seq && seq.IsSequence() && seq.size() == 3) {
+        for (std::size_t i = 0; i < 3; ++i) {
+            preset.special_unlock_sec[i] = seq[i].as<float>();
+        }
+    }
+    return preset;
+}
+
 } // namespace
 
 void ContentRegistry::load_from_directory(const std::filesystem::path& config_root) {
@@ -132,6 +166,12 @@ void ContentRegistry::load_gameplay_config(const std::filesystem::path& file) {
     gameplay_config_.shove_knockback = read_or<float>(root, "shove_knockback", gameplay_config_.shove_knockback);
     gameplay_config_.friendly_fire_grenade_multiplier =
         read_or<float>(root, "friendly_fire_grenade_multiplier", gameplay_config_.friendly_fire_grenade_multiplier);
+    if (const auto diff = root["difficulty"]; diff && diff.IsMap()) {
+        gameplay_config_.difficulties[0] = parse_difficulty_preset(diff["easy"]);
+        gameplay_config_.difficulties[1] = parse_difficulty_preset(diff["normal"]);
+        gameplay_config_.difficulties[2] = parse_difficulty_preset(diff["hard"]);
+        gameplay_config_.difficulties[3] = parse_difficulty_preset(diff["nightmare"]);
+    }
 }
 
 void ContentRegistry::load_audio_config(const std::filesystem::path& file) {
@@ -285,10 +325,16 @@ void ContentRegistry::load_maps(const std::filesystem::path& dir) {
             }
         }
         m.obstacles = parse_obstacles(root["obstacles"]);
+        m.threat = parse_threat(root["threat"]);
         maps_.push_back(std::move(m));
     }
 
-    std::sort(maps_.begin(), maps_.end(), [](const auto& a, const auto& b) { return a.id < b.id; });
+    std::sort(maps_.begin(), maps_.end(), [](const auto& a, const auto& b) {
+        if (a.threat.spawn_mult != b.threat.spawn_mult) {
+            return a.threat.spawn_mult < b.threat.spawn_mult;
+        }
+        return a.id < b.id;
+    });
     for (std::size_t i = 0; i < maps_.size(); ++i) {
         maps_[i].runtime_id = static_cast<ContentId>(i + 1);
         map_index_[maps_[i].id] = i;
@@ -374,6 +420,10 @@ const MapDef* ContentRegistry::find_map(std::string_view id) const noexcept {
 const ChunkDef* ContentRegistry::find_chunk(std::string_view id) const noexcept {
     const auto it = chunk_index_.find(std::string(id));
     return it == chunk_index_.end() ? nullptr : &chunks_[it->second];
+}
+
+const DifficultyPreset& ContentRegistry::difficulty_preset(std::size_t index) const noexcept {
+    return gameplay_config_.difficulties[std::min<std::size_t>(index, gameplay_config_.difficulties.size() - 1)];
 }
 
 } // namespace undying

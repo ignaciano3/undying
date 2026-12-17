@@ -6,6 +6,10 @@ width: 5760.0
 road_y_min: 912.0
 road_y_max: 1055.0
 circular_wrap: false
+threat:
+  spawn_mult: 1.40
+  special_cap_mult: 1.15
+  loot_mult: 0.75
 layers:
   - bright: media/backgrounds/War3/Bright/sky_sun.png
     pale: media/backgrounds/War3/Pale/sky_sun.png
