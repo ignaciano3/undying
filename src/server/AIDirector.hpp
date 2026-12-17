@@ -33,10 +33,14 @@ struct SpawnRequest {
 /// cycles, scaling dynamically with squad size and stress telemetry.
 class AIDirector {
 public:
-    AIDirector(net::GameMode mode, std::uint32_t seed, const ContentRegistry& registry);
+    AIDirector(net::GameMode mode, std::uint32_t seed, const ContentRegistry& registry,
+               net::Difficulty difficulty = net::Difficulty::Normal, ThreatDef threat = {});
 
     std::vector<SpawnRequest> update(float dt, const DirectorTelemetry& telemetry);
     std::vector<SpawnRequest> trigger_witch_horde(int count, const DirectorTelemetry& telemetry);
+
+    int max_commons_for(int players) const noexcept;
+    int max_specials_for(int players) const noexcept;
 
     net::DirectorPhase phase() const noexcept { return phase_; }
     int wave_number() const noexcept { return wave_number_; }
@@ -51,6 +55,8 @@ private:
 
     net::GameMode mode_ = net::GameMode::ClearTheZone;
     const ContentRegistry& registry_;
+    DifficultyPreset preset_{};
+    ThreatDef threat_{};
     std::mt19937 rng_;
 
     net::DirectorPhase phase_ = net::DirectorPhase::BuildUp;

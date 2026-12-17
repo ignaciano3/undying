@@ -138,6 +138,44 @@ TEST_CASE("AIDirector unlocks Specials progressively and spawns start on the lef
     }
 }
 
+TEST_CASE("Difficulty drives director caps and special unlock timing", "[server][director][difficulty]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+
+    const AIDirector normal(GameMode::Survival, 7, registry, Difficulty::Normal, ThreatDef{});
+    REQUIRE(normal.max_commons_for(1) == 11); // 6 + 3 + 2 survival wave term
+    REQUIRE(normal.max_commons_for(4) == 20); // 6 + 12 + 2
+    REQUIRE(normal.max_specials_for(4) == 5);
+
+    ThreatDef sunset;
+    sunset.spawn_mult = 1.40f;
+    sunset.special_cap_mult = 1.15f;
+    const AIDirector nightmare(GameMode::Survival, 7, registry, Difficulty::Nightmare, sunset);
+    REQUIRE(nightmare.max_commons_for(4) == 43); // (6 + 12 + 2 wave) * 1.55 * 1.40
+    REQUIRE(nightmare.max_specials_for(4) == 8);  // 9.2 clamped to 8
+
+    SECTION("Nightmare spawns a special during the first build-up; Easy does not") {
+        auto run = [&](Difficulty difficulty) {
+            AIDirector director(GameMode::Survival, 7, registry, difficulty, ThreatDef{});
+            DirectorTelemetry tel{};
+            tel.player_count = 2;
+            bool saw_special = false;
+            for (int s = 0; s < 13; ++s) {
+                tel.elapsed_sec = static_cast<float>(s);
+                for (const auto& req : director.update(1.0f, tel)) {
+                    const auto* edef = registry.find_enemy(req.enemy_id);
+                    if (edef && edef->is_special) {
+                        saw_special = true;
+                    }
+                }
+            }
+            return saw_special;
+        };
+        REQUIRE(run(Difficulty::Nightmare));
+        REQUIRE_FALSE(run(Difficulty::Easy));
+    }
+}
+
 TEST_CASE("Downed Last Stand, teammate hold-to-revive, and 3-down permanent death", "[server][combat]") {
     ContentRegistry registry;
     REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));

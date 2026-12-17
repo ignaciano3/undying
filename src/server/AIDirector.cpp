@@ -1,6 +1,7 @@
 #include "AIDirector.hpp"
 
 #include <algorithm>
+#include <cmath>
 
 namespace undying::server {
 
@@ -9,17 +10,14 @@ namespace {
 constexpr float kBuildUpDurationSec = 14.0f;
 constexpr float kPeakDurationSec = 16.0f;
 constexpr float kRelaxDurationSec = 8.0f;
-
-// Progressive unlock thresholds for special infected by director_cost
-constexpr float kTier1SpecialUnlockSec = 20.0f; // e.g. Jumper (cost 4)
-constexpr float kTier2SpecialUnlockSec = 38.0f; // e.g. Spear, Venom (cost 5)
-constexpr float kTier3SpecialUnlockSec = 55.0f; // e.g. Witch (cost 6+)
-constexpr float kLeftFlankSafeX = 1250.0f;      // Never spawn behind players while near the left start
+constexpr float kLeftFlankSafeX = 1250.0f; // Never spawn behind players while near the left start
 
 } // namespace
 
-AIDirector::AIDirector(net::GameMode mode, std::uint32_t seed, const ContentRegistry& registry)
-    : mode_(mode), registry_(registry), rng_(seed == 0 ? 1337U : seed) {
+AIDirector::AIDirector(net::GameMode mode, std::uint32_t seed, const ContentRegistry& registry,
+                       net::Difficulty difficulty, ThreatDef threat)
+    : mode_(mode), registry_(registry), preset_(registry.difficulty_preset(static_cast<std::size_t>(difficulty))),
+      threat_(threat), rng_(seed == 0 ? 1337U : seed) {
     for (const auto& e : registry_.enemies()) {
         if (e.is_special) {
             special_pool_.emplace_back(e.id, e.director_cost);
@@ -38,14 +36,26 @@ AIDirector::AIDirector(net::GameMode mode, std::uint32_t seed, const ContentRegi
     }
 }
 
+int AIDirector::max_commons_for(int players) const noexcept {
+    const int wave_term = (mode_ == net::GameMode::Survival) ? 2 * wave_number_ : 0;
+    const float scale = preset_.spawn_count_mult * threat_.spawn_mult;
+    return std::max(1, static_cast<int>(std::lround((6 + 3 * players + wave_term) * scale)));
+}
+
+int AIDirector::max_specials_for(int players) const noexcept {
+    const int raw = static_cast<int>(
+        std::lround((1 + players) * preset_.special_cap_mult * threat_.special_cap_mult));
+    return std::clamp(raw, 1, 8);
+}
+
 int AIDirector::max_unlocked_special_cost(float elapsed_sec) const noexcept {
-    if (elapsed_sec < kTier1SpecialUnlockSec && wave_number_ <= 1) {
-        return 0; // Common infected only at the beginning
+    if (elapsed_sec < preset_.special_unlock_sec[0]) {
+        return 0; // Common infected only
     }
-    if (elapsed_sec < kTier2SpecialUnlockSec && wave_number_ <= 1) {
+    if (elapsed_sec < preset_.special_unlock_sec[1]) {
         return 4;
     }
-    if (elapsed_sec < kTier3SpecialUnlockSec && wave_number_ <= 2) {
+    if (elapsed_sec < preset_.special_unlock_sec[2]) {
         return 5;
     }
     return 100; // All registered special infected unlocked
@@ -110,7 +120,9 @@ std::vector<SpawnRequest> AIDirector::trigger_witch_horde(int count, const Direc
     float hp_m = 1.0f, spd_m = 1.0f, dmg_m = 1.0f;
     compute_survival_multipliers(telemetry.elapsed_sec, hp_m, spd_m, dmg_m);
 
-    const int scaled_count = std::max(2, count + (telemetry.player_count - 1) * 2);
+    const float count_scale = preset_.spawn_count_mult * threat_.spawn_mult;
+    const int scaled_count = std::max(
+        2, static_cast<int>(std::lround((count + (telemetry.player_count - 1) * 2) * count_scale)));
     for (int i = 0; i < scaled_count; ++i) {
         const std::string id = pick_common_id();
         if (!id.empty()) {
@@ -163,8 +175,9 @@ std::vector<SpawnRequest> AIDirector::update(float dt, const DirectorTelemetry& 
     float hp_m = 1.0f, spd_m = 1.0f, dmg_m = 1.0f;
     compute_survival_multipliers(telemetry.elapsed_sec, hp_m, spd_m, dmg_m);
 
-    const int max_commons = 8 + players * 4 + (mode_ == net::GameMode::Survival ? wave_number_ * 2 : 0);
-    const int max_specials = 1 + players;
+    const int max_commons = max_commons_for(players);
+    const int max_specials = max_specials_for(players);
+    const float count_scale = preset_.spawn_count_mult * threat_.spawn_mult;
 
     if (phase_ == net::DirectorPhase::Relax) {
         return out;
@@ -172,7 +185,9 @@ std::vector<SpawnRequest> AIDirector::update(float dt, const DirectorTelemetry& 
 
     if (phase_ == net::DirectorPhase::Peak && !peak_burst_emitted_) {
         peak_burst_emitted_ = true;
-        const int burst = std::max(2, std::min(max_commons - telemetry.active_commons, 4 + players * 2));
+        const int burst = std::max(
+            2, std::min(max_commons - telemetry.active_commons,
+                        static_cast<int>(std::lround((4 + players * 2) * count_scale))));
         for (int i = 0; i < burst; ++i) {
             const std::string cid = pick_common_id();
             if (!cid.empty()) {
@@ -182,7 +197,7 @@ std::vector<SpawnRequest> AIDirector::update(float dt, const DirectorTelemetry& 
         if (telemetry.active_specials < max_specials) {
             std::string sid;
             if (!guaranteed_witch_spawned_ && !witch_id_.empty() &&
-                (telemetry.elapsed_sec >= kTier3SpecialUnlockSec || wave_number_ >= 2)) {
+                telemetry.elapsed_sec >= preset_.special_unlock_sec[2]) {
                 sid = witch_id_;
                 guaranteed_witch_spawned_ = true;
             } else {
@@ -201,13 +216,13 @@ std::vector<SpawnRequest> AIDirector::update(float dt, const DirectorTelemetry& 
         if (!cid.empty()) {
             out.push_back({cid, choose_right_edge(telemetry.squad_x, wave_number_ > 1), true, hp_m, spd_m, dmg_m});
         }
-        spawn_cooldown_ = (phase_ == net::DirectorPhase::Peak) ? 1.8f : 3.2f;
+        spawn_cooldown_ = ((phase_ == net::DirectorPhase::Peak) ? 1.8f : 3.2f) * preset_.spawn_cooldown_mult;
     }
 
     if (special_cooldown_ <= 0.0f && telemetry.active_specials < max_specials) {
         std::string sid;
         if (!guaranteed_witch_spawned_ && !witch_id_.empty() &&
-            (telemetry.elapsed_sec >= kTier3SpecialUnlockSec || wave_number_ >= 2)) {
+            telemetry.elapsed_sec >= preset_.special_unlock_sec[2]) {
             sid = witch_id_;
             guaranteed_witch_spawned_ = true;
         } else {
@@ -216,7 +231,7 @@ std::vector<SpawnRequest> AIDirector::update(float dt, const DirectorTelemetry& 
         if (!sid.empty()) {
             const bool alerted = (sid != witch_id_);
             out.push_back({sid, choose_right_edge(telemetry.squad_x, wave_number_ > 1), alerted, hp_m, spd_m, dmg_m});
-            special_cooldown_ = (phase_ == net::DirectorPhase::Peak) ? 8.0f : 13.0f;
+            special_cooldown_ = ((phase_ == net::DirectorPhase::Peak) ? 8.0f : 13.0f) * preset_.special_cooldown_mult;
         }
     }
 
