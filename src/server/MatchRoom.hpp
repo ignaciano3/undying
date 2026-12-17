@@ -25,10 +25,11 @@ public:
     static constexpr float kPickupStaggerSec = 6.0f;
 
     MatchRoom(std::uint32_t match_id, net::GameMode mode, const MapDef& map, std::uint32_t seed,
-              const ContentRegistry& registry);
+              const ContentRegistry& registry, net::Difficulty difficulty = net::Difficulty::Normal);
 
     std::uint32_t match_id() const noexcept { return match_id_; }
     net::GameMode mode() const noexcept { return mode_; }
+    net::Difficulty difficulty() const noexcept { return difficulty_; }
     const MapDef& map() const noexcept { return active_map_; }
     std::uint32_t seed() const noexcept { return seed_; }
     std::uint32_t host_player_id() const noexcept { return host_player_id_; }
@@ -212,6 +213,7 @@ private:
     void spawn_initial_entities();
     void spawn_from_director(const std::vector<SpawnRequest>& reqs);
     DirectorTelemetry collect_telemetry() const noexcept;
+    float player_hp_mult() const noexcept;
 
     void handle_soldier_shoot(SimActor& soldier);
     void handle_soldier_reload(SimActor& soldier);
@@ -238,6 +240,9 @@ private:
     MapDef active_map_{};
     std::uint32_t seed_ = 0;
     const ContentRegistry& registry_;
+    net::Difficulty difficulty_ = net::Difficulty::Normal;
+    DifficultyPreset preset_{};
+    ThreatDef threat_{};
     std::unique_ptr<AIDirector> director_;
 
     std::uint32_t host_player_id_ = 0;

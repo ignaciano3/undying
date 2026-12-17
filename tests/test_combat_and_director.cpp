@@ -176,6 +176,39 @@ TEST_CASE("Difficulty drives director caps and special unlock timing", "[server]
     }
 }
 
+TEST_CASE("Difficulty and player count scale zombie health and rosters", "[server][difficulty]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+    const MapDef* map = registry.find_map("war_street_arena");
+    REQUIRE(map != nullptr);
+
+    auto spawn_hp = [&](Difficulty difficulty, int players) {
+        MatchRoom room(static_cast<std::uint32_t>(5300 + players), GameMode::ClearTheZone, *map, 9, registry, difficulty);
+        std::string err;
+        for (int i = 0; i < players; ++i) {
+            REQUIRE(room.add_player(static_cast<std::uint32_t>(i + 1), "P", "idf", err));
+        }
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+        room.spawn_enemy_at("zombie", {2500.0f, 950.0f, 0.0f}, false, false);
+        const auto snap = room.build_snapshot_for(1);
+        for (const auto& e : snap.entities) {
+            if (e.kind == NetEntityKind::Enemy) return e.max_health;
+        }
+        return 0.0f;
+    };
+
+    REQUIRE(spawn_hp(Difficulty::Normal, 1) == Catch::Approx(55.0f));
+    REQUIRE(spawn_hp(Difficulty::Normal, 4) == Catch::Approx(55.0f * 1.45f));
+    REQUIRE(spawn_hp(Difficulty::Nightmare, 1) == Catch::Approx(55.0f * 1.55f));
+
+    MatchRoom room(5400, GameMode::ClearTheZone, *map, 10, registry, Difficulty::Nightmare);
+    std::string err;
+    REQUIRE(room.add_player(1, "P", "idf", err));
+    REQUIRE(room.start_match(err));
+    REQUIRE(room.difficulty() == Difficulty::Nightmare);
+}
+
 TEST_CASE("Downed Last Stand, teammate hold-to-revive, and 3-down permanent death", "[server][combat]") {
     ContentRegistry registry;
     REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));

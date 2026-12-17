@@ -20,8 +20,10 @@ float enemy_param(const EnemyDef& def, const char* key, float fallback) noexcept
 } // namespace
 
 MatchRoom::MatchRoom(std::uint32_t match_id, net::GameMode mode, const MapDef& map, std::uint32_t seed,
-                     const ContentRegistry& registry)
-    : match_id_(match_id), mode_(mode), base_map_(map), active_map_(map), seed_(seed), registry_(registry) {}
+                     const ContentRegistry& registry, net::Difficulty difficulty)
+    : match_id_(match_id), mode_(mode), base_map_(map), active_map_(map), seed_(seed), registry_(registry),
+      difficulty_(difficulty), preset_(registry.difficulty_preset(static_cast<std::size_t>(difficulty))),
+      threat_(map.threat) {}
 
 std::string MatchRoom::squad_names_csv() const {
     std::string out;
@@ -236,7 +238,7 @@ bool MatchRoom::start_match(std::string& error_out) {
         active_map_ = base_map_;
     }
 
-    director_ = std::make_unique<AIDirector>(mode_, seed_, registry_);
+    director_ = std::make_unique<AIDirector>(mode_, seed_, registry_, difficulty_, active_map_.threat);
 
     spawn_initial_entities();
     return true;
@@ -345,10 +347,10 @@ std::uint32_t MatchRoom::spawn_enemy_at(std::string_view enemy_id, Vec3 pos, boo
     enemy.half_d = edef->footprint_half_d;
     enemy.height = edef->height;
     enemy.facing_right = facing_right;
-    enemy.max_health = edef->max_health * hp_mult;
+    enemy.max_health = edef->max_health * hp_mult * preset_.hp_mult * player_hp_mult();
     enemy.health = enemy.max_health;
-    enemy.speed_mult = speed_mult;
-    enemy.damage_mult = dmg_mult;
+    enemy.speed_mult = speed_mult * preset_.speed_mult;
+    enemy.damage_mult = dmg_mult * preset_.damage_mult;
     enemy.alerted = alerted;
     enemy.special_cooldown = 1.5f;
 
@@ -465,8 +467,12 @@ void MatchRoom::spawn_initial_entities() {
     };
     std::vector<InitialPickup> initial_pickups;
 
+    const float count_scale = preset_.spawn_count_mult * threat_.spawn_mult;
+    const int players = std::max(1, static_cast<int>(lobby_players_.size()));
+
     if (mode_ == net::GameMode::Survival) {
-        const std::size_t initial_commons = 5 + lobby_players_.size() * 2;
+        const std::size_t initial_commons =
+            static_cast<std::size_t>(std::max(1L, std::lround((5 + 2 * players) * count_scale)));
         for (std::size_t i = 0; i < initial_commons; ++i) {
             const float x = first_enemy_x + static_cast<float>(i) * 260.0f;
             const float y = active_map_.road_y_min + 14.0f +
@@ -478,7 +484,9 @@ void MatchRoom::spawn_initial_entities() {
         initial_pickups.push_back({net::NetPickupKind::Medkit, 1650.0f, road_mid + 25.0f});
         initial_pickups.push_back({net::NetPickupKind::GrenadePack, 2350.0f, road_mid});
     } else {
-        const std::size_t total_enemies = (mode_ == net::GameMode::Campaign ? 34 : 30) + lobby_players_.size() * 6;
+        const int raw_total = ((mode_ == net::GameMode::Campaign) ? 34 : 30) + 6 * players;
+        const std::size_t total_enemies =
+            static_cast<std::size_t>(std::min(80L, std::lround(raw_total * count_scale)));
         const EnemyDef* witch_def = nullptr;
         for (const EnemyDef* s : specials) {
             if (s->behavior_profile == "scream_summoner") {
@@ -486,7 +494,15 @@ void MatchRoom::spawn_initial_entities() {
                 break;
             }
         }
-        const std::size_t guaranteed_witch_idx = (total_enemies * 4) / 5;
+        const float intro = preset_.special_intro_progress;
+        const float tier2 = intro + 0.25f * (1.0f - intro);
+        const float tier3 = intro + 0.50f * (1.0f - intro);
+        const std::size_t guaranteed_witch_idx = static_cast<std::size_t>(
+            std::lround(preset_.witch_intro_progress * static_cast<float>(total_enemies - 1)));
+        auto tier_allowed = [&](float progress, std::size_t tier) {
+            const float gate = tier == 0 ? intro : (tier == 1 ? tier2 : tier3);
+            return progress >= gate;
+        };
         bool witch_placed = false;
 
         for (std::size_t i = 0; i < total_enemies; ++i) {
@@ -500,11 +516,11 @@ void MatchRoom::spawn_initial_entities() {
             if (witch_def && !witch_placed && i == guaranteed_witch_idx) {
                 chosen = witch_def;
                 witch_placed = true;
-            } else if (!specials.empty() && progress >= 0.28f && (i % 3 == 2)) {
+            } else if (!specials.empty() && tier_allowed(progress, 0) && (i % 3 == 2)) {
                 std::size_t max_idx = specials.size();
-                if (progress < 0.50f) {
+                if (!tier_allowed(progress, 1)) {
                     max_idx = std::min<std::size_t>(1, specials.size());
-                } else if (progress < 0.72f) {
+                } else if (!tier_allowed(progress, 2)) {
                     max_idx = std::min<std::size_t>(3, specials.size());
                 }
                 chosen = specials[(i / 3) % max_idx];
@@ -600,10 +616,20 @@ DirectorTelemetry MatchRoom::collect_telemetry() const noexcept {
             }
         }
     }
-    t.player_count = std::max(1, soldiers);
+    t.player_count = std::max(1, living_soldiers);
     t.avg_hp_ratio = soldiers > 0 ? (hp_sum / static_cast<float>(soldiers)) : 0.0f;
     t.squad_x = living_soldiers > 0 ? (x_sum / static_cast<float>(living_soldiers)) : 240.0f;
     return t;
+}
+
+float MatchRoom::player_hp_mult() const noexcept {
+    int living = 0;
+    for (const auto& a : actors_) {
+        if (a.kind == net::NetEntityKind::Soldier && a.alive) {
+            ++living;
+        }
+    }
+    return 1.0f + 0.15f * static_cast<float>(std::max(1, living) - 1);
 }
 
 void MatchRoom::submit_input(std::uint32_t player_id, const net::ClientInputMsg& input) {
