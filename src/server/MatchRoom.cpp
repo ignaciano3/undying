@@ -554,6 +554,58 @@ void MatchRoom::spawn_initial_entities() {
 
     std::sort(initial_pickups.begin(), initial_pickups.end(),
               [](const InitialPickup& a, const InitialPickup& b) { return a.x < b.x; });
+    const float loot_mult = std::clamp(preset_.loot_mult * threat_.loot_mult, 0.0f, 1.0f);
+    const std::size_t candidate_count = initial_pickups.size();
+    const std::size_t keep_count = std::min(
+        candidate_count,
+        static_cast<std::size_t>(std::max(1L, std::lround(static_cast<float>(candidate_count) * loot_mult))));
+    if (keep_count < candidate_count) {
+        std::vector<InitialPickup> kept;
+        kept.reserve(keep_count);
+        for (std::size_t i = 0; i < keep_count; ++i) {
+            const std::size_t idx =
+                keep_count == 1
+                    ? 0
+                    : static_cast<std::size_t>(std::lround(static_cast<double>(i) * (candidate_count - 1) /
+                                                           static_cast<double>(keep_count - 1)));
+            kept.push_back(initial_pickups[idx]);
+        }
+        auto kept_has = [&](net::NetPickupKind kind) {
+            return std::any_of(kept.begin(), kept.end(), [&](const InitialPickup& p) { return p.kind == kind; });
+        };
+        auto find_original = [&](net::NetPickupKind kind) -> const InitialPickup* {
+            for (const auto& p : initial_pickups) {
+                if (p.kind == kind) return &p;
+            }
+            return nullptr;
+        };
+        auto ensure_kind = [&](net::NetPickupKind kind, net::NetPickupKind protected_kind, bool protect) {
+            const InitialPickup* src = find_original(kind);
+            if (!src || kept_has(kind)) return;
+            std::size_t best = kept.size();
+            float best_dist = 1e9f;
+            for (std::size_t j = 0; j < kept.size(); ++j) {
+                if (protect && kept[j].kind == protected_kind) continue;
+                const float d = std::abs(kept[j].x - src->x);
+                if (d < best_dist) {
+                    best_dist = d;
+                    best = j;
+                }
+            }
+            if (best == kept.size()) {
+                kept.push_back(*src);
+            } else {
+                kept[best] = *src;
+            }
+        };
+        ensure_kind(net::NetPickupKind::AmmoCrate, net::NetPickupKind::Medkit, false);
+        if (mode_ == net::GameMode::Campaign) {
+            ensure_kind(net::NetPickupKind::Medkit, net::NetPickupKind::AmmoCrate, true);
+        }
+        std::sort(kept.begin(), kept.end(),
+                  [](const InitialPickup& a, const InitialPickup& b) { return a.x < b.x; });
+        initial_pickups = std::move(kept);
+    }
     for (std::size_t idx = 0; idx < initial_pickups.size(); ++idx) {
         const auto& pk = initial_pickups[idx];
         pending_pickups_.push_back(
@@ -1515,7 +1567,9 @@ void MatchRoom::spawn_survival_supply_drop() {
     spawn_pickup(((director_ && director_->wave_number() % 2 == 0) ? net::NetPickupKind::Medkit
                                                                    : net::NetPickupKind::PainPills),
                  drop_x + 70.0f, mid_y + 22.0f);
-    spawn_pickup(net::NetPickupKind::GrenadePack, drop_x + 140.0f, mid_y);
+    if (preset_.loot_mult * threat_.loot_mult >= 0.6f) {
+        spawn_pickup(net::NetPickupKind::GrenadePack, drop_x + 140.0f, mid_y);
+    }
 }
 
 void MatchRoom::update_campaign_extraction(float dt) {

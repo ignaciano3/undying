@@ -351,3 +351,34 @@ TEST_CASE("Zombies and AI soldiers steer around curb-adjacent obstacles without 
         REQUIRE(bot->pos.x > 1940.0f);
     }
 }
+
+TEST_CASE("Loot scales with difficulty and map while keeping an ammo crate", "[server][pickups][difficulty]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+
+    auto pickup_kinds = [&](const char* map_id, Difficulty difficulty, std::uint32_t seed) {
+        const MapDef* map = registry.find_map(map_id);
+        REQUIRE(map != nullptr);
+        MatchRoom room(6000, GameMode::ClearTheZone, *map, seed, registry, difficulty);
+        std::string err;
+        REQUIRE(room.add_player(1, "Solo", "idf", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+        room.spawn_enemy_at("zombie", {4500.0f, 950.0f, 0.0f}, false, false);
+        for (int i = 0; i < 1000; ++i) room.tick(0.1f);
+        std::vector<NetPickupKind> kinds;
+        for (const auto& p : room.build_snapshot_for(1).pickups) kinds.push_back(p.kind);
+        return kinds;
+    };
+
+    const auto easy = pickup_kinds("war_street_arena", Difficulty::Easy, 1);
+    const auto normal = pickup_kinds("war_street_arena", Difficulty::Normal, 1);
+    const auto nightmare = pickup_kinds("war_sunset_arena", Difficulty::Nightmare, 1);
+    REQUIRE(easy.size() == 5);
+    REQUIRE(normal.size() == 5);
+    REQUIRE(nightmare.size() == 2);
+    REQUIRE(std::count(nightmare.begin(), nightmare.end(), NetPickupKind::AmmoCrate) >= 1);
+
+    REQUIRE(pickup_kinds("war_sunset_arena", Difficulty::Nightmare, 1) ==
+            pickup_kinds("war_sunset_arena", Difficulty::Nightmare, 1));
+}
