@@ -143,16 +143,16 @@ TEST_CASE("Difficulty drives director caps and special unlock timing", "[server]
     REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
 
     const AIDirector normal(GameMode::Survival, 7, registry, Difficulty::Normal, ThreatDef{});
-    REQUIRE(normal.max_commons_for(1) == 11); // 6 + 3 + 2 survival wave term
-    REQUIRE(normal.max_commons_for(4) == 20); // 6 + 12 + 2
+    REQUIRE(normal.max_commons_for(1) == 14); // (6 + 3 + 2 survival wave term) * 1.25
+    REQUIRE(normal.max_commons_for(4) == 25); // (6 + 12 + 2) * 1.25
     REQUIRE(normal.max_specials_for(4) == 5);
 
     ThreatDef sunset;
     sunset.spawn_mult = 1.40f;
     sunset.special_cap_mult = 1.15f;
     const AIDirector nightmare(GameMode::Survival, 7, registry, Difficulty::Nightmare, sunset);
-    REQUIRE(nightmare.max_commons_for(4) == 43); // (6 + 12 + 2 wave) * 1.55 * 1.40
-    REQUIRE(nightmare.max_specials_for(4) == 8);  // 9.2 clamped to 8
+    REQUIRE(nightmare.max_commons_for(4) == 55); // (6 + 12 + 2 wave) * 1.95 * 1.40
+    REQUIRE(nightmare.max_specials_for(4) == 8);  // 10.06 clamped to 8
 
     SECTION("Nightmare spawns a special during the first build-up; Easy does not") {
         auto run = [&](Difficulty difficulty, int seconds) {
@@ -595,7 +595,7 @@ TEST_CASE("Normal 1p baseline roster parity and 4p Nightmare Sunset roster cap",
     std::string err;
     REQUIRE(normal.add_player(1, "Solo", "idf", err));
     REQUIRE(normal.start_match(err));
-    REQUIRE(count_enemies(normal.build_snapshot_for(1)) == 36);
+    REQUIRE(count_enemies(normal.build_snapshot_for(1)) == 45);
 
     MatchRoom nightmare(5501, GameMode::ClearTheZone, *sunset, 12, registry, Difficulty::Nightmare);
     for (std::uint32_t i = 0; i < 4; ++i) {

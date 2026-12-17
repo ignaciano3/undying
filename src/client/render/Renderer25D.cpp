@@ -19,6 +19,16 @@ float hash_unit(std::uint32_t x) noexcept {
 
 } // namespace
 
+float Camera25D::desired_y_for(float target_y) const noexcept {
+    if (!vertical_follow_enabled || road_y_max <= road_y_min) {
+        return 0.0f;
+    }
+    const float t = std::clamp((target_y - road_y_min) / (road_y_max - road_y_min), 0.0f, 1.0f);
+    const float min_cam_y = std::clamp(road_y_min - 840.0f, -110.0f, 0.0f);
+    const float max_cam_y = std::max(48.0f, road_y_max - 1012.0f);
+    return min_cam_y + (max_cam_y - min_cam_y) * t;
+}
+
 void Camera25D::follow(float target_x, float dt) {
     float desired_x = target_x - kVirtualWidth * 0.5f;
     if (!circular_wrap) {
@@ -31,6 +41,13 @@ void Camera25D::follow(float target_x, float dt) {
         const float max_cam_x = std::max(0.0f, map_width - kVirtualWidth);
         x = std::clamp(x, 0.0f, max_cam_x);
     }
+}
+
+void Camera25D::follow(float target_x, float target_y, float dt) {
+    follow(target_x, dt);
+    const float desired_y = desired_y_for(target_y);
+    const float ty = 1.0f - std::exp(-6.0f * std::max(0.0f, dt));
+    y += (desired_y - y) * ty;
 }
 
 void Camera25D::add_trauma(float amount) {
@@ -319,8 +336,8 @@ void Renderer25D::draw_tiled_road(const TextureEntry* tex, float scroll_factor, 
     constexpr float kFeatherH = 24.0f;
     constexpr int kFeatherBands = 6;
     constexpr float kBandH = kFeatherH / static_cast<float>(kFeatherBands); // 4.0f
-    constexpr std::array<float, 3> kPhaseOffsets{712.0f, 1364.0f, 348.0f};
-    constexpr std::array<float, 3> kShadeMults{0.96f, 0.90f, 0.85f};
+    constexpr std::array<float, 4> kPhaseOffsets{712.0f, 1364.0f, 348.0f, 1020.0f};
+    constexpr std::array<float, 4> kShadeMults{0.96f, 0.90f, 0.85f, 0.81f};
 
     float covered_bottom = kVirtualHeight + horizon_shift;
     for (std::size_t pass = 0; pass < kPhaseOffsets.size() && covered_bottom < kVirtualHeight; ++pass) {
@@ -356,16 +373,19 @@ void Renderer25D::draw_background_parallax(const ViewportTransform& vp) const {
             continue;
         }
         if (layer.is_road) {
+            const float road_y_shift = horizon_shift - frame_camera_.y;
             if (layer.bright) {
-                draw_tiled_road(layer.bright, layer.scroll_factor, 1.0f, horizon_shift, vp);
+                draw_tiled_road(layer.bright, layer.scroll_factor, 1.0f, road_y_shift, vp);
             }
             if (layer.pale && mood_pale_blend_ > 0.001f) {
-                draw_tiled_road(layer.pale, layer.scroll_factor, mood_pale_blend_, horizon_shift, vp);
+                draw_tiled_road(layer.pale, layer.scroll_factor, mood_pale_blend_, road_y_shift, vp);
             }
             continue;
         }
 
-        const float y_offset = (layer.scroll_factor > 0.05f) ? horizon_shift : 0.0f;
+        const float y_parallax = 0.35f + 0.65f * layer.scroll_factor;
+        const float y_offset =
+            (layer.scroll_factor > 0.05f) ? std::min(0.0f, horizon_shift - frame_camera_.y * y_parallax) : 0.0f;
         if (layer.bright) {
             draw_tiled_layer(layer.bright, layer.scroll_factor, 1.0f, white, y_offset, 1.0f, vp);
         }
@@ -382,7 +402,7 @@ void Renderer25D::draw_road_depth_vignette(const ViewportTransform& vp) const {
         const float t = static_cast<float>(band) / 6.0f;
         const std::uint8_t a = static_cast<std::uint8_t>((1.0f - t) * 58.0f);
         SDL_SetRenderDrawColor(renderer_, 12, 10, 14, a);
-        const SDL_FRect r = virtual_to_window(0.0f, depth_band_.road_y_min - 12.0f + band * 12.0f,
+        const SDL_FRect r = virtual_to_window(0.0f, (depth_band_.road_y_min - frame_camera_.y) - 12.0f + band * 12.0f,
                                               kVirtualWidth, 12.0f, vp);
         SDL_RenderFillRect(renderer_, &r);
     }
@@ -401,7 +421,7 @@ void Renderer25D::draw_ground_shadow(const Vec3& pos, float rx, float ry, const 
     const float w = rx * 2.0f * ds * hs;
     const float h = ry * 2.0f * ds * hs;
     const float vx = (pos.x - frame_camera_.x) - w * 0.5f;
-    const float vy = pos.y - h * 0.5f;
+    const float vy = (pos.y - frame_camera_.y) - h * 0.5f;
 
     SDL_SetTextureAlphaMod(shadow->texture, static_cast<std::uint8_t>(std::clamp(ha, 0.0f, 1.0f) * 235.0f));
     const SDL_FRect dst = virtual_to_window(vx, vy, w, h, vp);
@@ -419,12 +439,16 @@ void Renderer25D::draw_particles(bool foreground, const ViewportTransform& vp) c
         if (vx < 0.0f) {
             vx += kVirtualWidth;
         }
+        float vy = std::fmod(p.y - frame_camera_.y * (p.foreground ? 1.15f : 0.45f), kVirtualHeight);
+        if (vy < 0.0f) {
+            vy += kVirtualHeight;
+        }
         if (p.ember) {
             SDL_SetRenderDrawColor(renderer_, 255, 165, 70, static_cast<std::uint8_t>(p.alpha * 255.0f));
         } else {
             SDL_SetRenderDrawColor(renderer_, 210, 205, 195, static_cast<std::uint8_t>(p.alpha * 180.0f));
         }
-        const SDL_FRect dst = virtual_to_window(vx, p.y, p.size, p.size, vp);
+        const SDL_FRect dst = virtual_to_window(vx, vy, p.size, p.size, vp);
         SDL_RenderFillRect(renderer_, &dst);
     }
 }
@@ -441,14 +465,14 @@ void Renderer25D::draw_foreground_occluders(const ViewportTransform& vp) const {
             continue;
         }
         if (layer.bright) {
-            draw_tiled_layer(layer.bright, layer.scroll_factor, 0.85f, fg_tint, 0.0f, 1.0f, vp);
+            draw_tiled_layer(layer.bright, layer.scroll_factor, 0.85f, fg_tint, -frame_camera_.y * 1.15f, 1.0f, vp);
         }
     }
 
     // Automatic darkened foreground silhouette strip scrolling faster than camera (1.22x)
     if (foreground_silhouette_tex_) {
         draw_tiled_layer(foreground_silhouette_tex_, 1.22f, 0.36f, SDL_Color{14, 12, 16, 255},
-                         245.0f, 1.0f, vp);
+                         245.0f - frame_camera_.y * 0.45f, 1.0f, vp);
     }
 
     // Subtle bottom foreground vignette edge
@@ -470,8 +494,8 @@ void Renderer25D::draw_debug(const ViewportTransform& vp) const {
 
     // Draw walkable road band boundaries
     SDL_SetRenderDrawColor(renderer_, 60, 220, 255, 190);
-    const SDL_FRect top_line = virtual_to_window(0.0f, depth_band_.road_y_min, kVirtualWidth, 2.0f, vp);
-    const SDL_FRect bot_line = virtual_to_window(0.0f, depth_band_.road_y_max, kVirtualWidth, 2.0f, vp);
+    const SDL_FRect top_line = virtual_to_window(0.0f, depth_band_.road_y_min - frame_camera_.y, kVirtualWidth, 2.0f, vp);
+    const SDL_FRect bot_line = virtual_to_window(0.0f, depth_band_.road_y_max - frame_camera_.y, kVirtualWidth, 2.0f, vp);
     SDL_RenderFillRect(renderer_, &top_line);
     SDL_RenderFillRect(renderer_, &bot_line);
 
@@ -480,13 +504,13 @@ void Renderer25D::draw_debug(const ViewportTransform& vp) const {
         const auto& b = dbg.box;
         SDL_SetRenderDrawColor(renderer_, dbg.color.r, dbg.color.g, dbg.color.b, dbg.color.a);
         const SDL_FRect foot = virtual_to_window(
-            b.min_x() - frame_camera_.x, b.min_y(), b.half_w * 2.0f, b.half_d * 2.0f, vp);
+            b.min_x() - frame_camera_.x, b.min_y() - frame_camera_.y, b.half_w * 2.0f, b.half_d * 2.0f, vp);
         SDL_RenderRect(renderer_, &foot);
 
         if (b.origin.z > 1.0f) {
             SDL_SetRenderDrawColor(renderer_, 255, 220, 80, 220);
             const SDL_FRect stem = virtual_to_window(
-                b.origin.x - frame_camera_.x - 1.5f, b.origin.y - b.origin.z, 3.0f, b.origin.z, vp);
+                b.origin.x - frame_camera_.x - 1.5f, (b.origin.y - frame_camera_.y) - b.origin.z, 3.0f, b.origin.z, vp);
             SDL_RenderFillRect(renderer_, &stem);
         }
     }
@@ -503,7 +527,7 @@ void Renderer25D::draw_health_bars(const ViewportTransform& vp) const {
         const float w = 64.0f * ds;
         const float h = 7.0f;
         const float vx = (cmd.world_pos.x - frame_camera_.x) - w * 0.5f;
-        const float vy = cmd.world_pos.y - cmd.world_pos.z - cmd.height * ds - 22.0f;
+        const float vy = (cmd.world_pos.y - frame_camera_.y) - cmd.world_pos.z - cmd.height * ds - 22.0f;
 
         const SDL_FRect bg = virtual_to_window(vx, vy, w, h, vp);
         SDL_SetRenderDrawColor(renderer_, 14, 16, 20, 205);
@@ -598,7 +622,7 @@ void Renderer25D::end_frame() {
         const float h = w * aspect;
         const SDL_FRect dst = virtual_to_window(
             (obs.world_pos.x - frame_camera_.x) - w * obs.texture->anchor_x,
-            obs.world_pos.y - h * 0.5f,
+            (obs.world_pos.y - frame_camera_.y) - h * 0.5f,
             w, h, vp);
         SDL_RenderTexture(renderer_, obs.texture->texture, nullptr, &dst);
     }
@@ -612,7 +636,7 @@ void Renderer25D::end_frame() {
             const float w = hz.radius_x * 2.15f * ds;
             const float h = hz.radius_y * 2.15f * ds;
             const SDL_FRect dst = virtual_to_window(
-                (hz.world_pos.x - frame_camera_.x) - w * 0.5f, hz.world_pos.y - h * 0.5f, w, h, vp);
+                (hz.world_pos.x - frame_camera_.x) - w * 0.5f, (hz.world_pos.y - frame_camera_.y) - h * 0.5f, w, h, vp);
             SDL_SetTextureAlphaMod(acid_puddle_tex_->texture,
                                    static_cast<std::uint8_t>(std::clamp(hz.fade, 0.0f, 1.0f) * 240.0f));
             SDL_RenderTexture(renderer_, acid_puddle_tex_->texture, nullptr, &dst);
@@ -626,7 +650,7 @@ void Renderer25D::end_frame() {
             const float w = hz.radius_x * 2.0f * ds;
             const float h = hz.radius_y * 2.0f * ds;
             const SDL_FRect dst = virtual_to_window(
-                (hz.world_pos.x - frame_camera_.x) - w * 0.5f, hz.world_pos.y - h * 0.5f, w, h, vp);
+                (hz.world_pos.x - frame_camera_.x) - w * 0.5f, (hz.world_pos.y - frame_camera_.y) - h * 0.5f, w, h, vp);
             SDL_SetTextureColorMod(ellipse->texture, 65, 235, 75);
             SDL_SetTextureAlphaMod(ellipse->texture, static_cast<std::uint8_t>(std::clamp(hz.fade, 0.0f, 1.0f) * 210.0f));
             SDL_RenderTexture(renderer_, ellipse->texture, nullptr, &dst);
@@ -638,9 +662,10 @@ void Renderer25D::end_frame() {
     // 2c. Campaign extraction rescue beacons
     for (const auto& b : beacons_) {
         const float vx = b.world_x - frame_camera_.x;
+        const float road_vy = b.road_y - frame_camera_.y;
         const float ds = effective_scale(b.road_y);
         const TextureEntry* btex = b.active ? beacon_active_tex_ : beacon_idle_tex_;
-        const float beam_bottom_y = (btex && btex->texture) ? (b.road_y - 78.0f * ds) : b.road_y;
+        const float beam_bottom_y = (btex && btex->texture) ? (road_vy - 78.0f * ds) : road_vy;
 
         SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_ADD);
         const SDL_Color col = b.active ? SDL_Color{75, 255, 130, 95} : SDL_Color{255, 215, 90, 55};
@@ -657,7 +682,7 @@ void Renderer25D::end_frame() {
             const float draw_w = draw_h * (static_cast<float>(btex->width) / static_cast<float>(btex->height));
             const SDL_FRect dst = virtual_to_window(
                 vx - draw_w * btex->anchor_x,
-                b.road_y - draw_h + 6.0f * ds,
+                road_vy - draw_h + 6.0f * ds,
                 draw_w, draw_h, vp);
             SDL_RenderTexture(renderer_, btex->texture, nullptr, &dst);
         }
@@ -723,13 +748,13 @@ void Renderer25D::end_frame() {
             const float h = w * aspect;
             const SDL_FRect dst = virtual_to_window(
                 (obs.world_pos.x - frame_camera_.x) - w * obs.texture->anchor_x,
-                (obs.world_pos.y + obs.half_d) - h,
+                ((obs.world_pos.y - frame_camera_.y) + obs.half_d) - h,
                 w, h, vp);
             SDL_RenderTexture(renderer_, obs.texture->texture, nullptr, &dst);
         } else if (item.kind == DrawKind::Pickup) {
             const auto& pk = pickups_[item.index];
             const float ds = effective_scale(pk.world_pos.y);
-            const ScreenPoint pt = project_world_to_virtual(pk.world_pos, frame_camera_.x);
+            const ScreenPoint pt = project_world_to_virtual(pk.world_pos, frame_camera_.x, frame_camera_.y);
             const std::size_t kind_idx = static_cast<std::size_t>(pk.kind);
             const TextureEntry* tex = kind_idx < pickup_textures_.size() ? pickup_textures_[kind_idx] : nullptr;
 
@@ -837,7 +862,7 @@ void Renderer25D::end_frame() {
             const float dst_w = fs * ds;
             const float dst_h = fs * ds;
 
-            const ScreenPoint pt = project_world_to_virtual(sp.world_pos, frame_camera_.x);
+            const ScreenPoint pt = project_world_to_virtual(sp.world_pos, frame_camera_.x, frame_camera_.y);
             const SDL_FRect src{static_cast<float>(sp.frame_index) * fs, 0.0f, fs, fs};
             // Anchor character boots near the front edge of their footprint box
             const float foot_y = pt.y + sp.footprint_half_d * 0.7f;
@@ -860,7 +885,7 @@ void Renderer25D::end_frame() {
         } else {
             const auto& proj = projectiles_[item.index];
             const float ds = effective_scale(proj.world_pos.y);
-            const ScreenPoint pt = project_world_to_virtual(proj.world_pos, frame_camera_.x);
+            const ScreenPoint pt = project_world_to_virtual(proj.world_pos, frame_camera_.x, frame_camera_.y);
             const std::size_t kind_idx = static_cast<std::size_t>(proj.kind);
             const TextureEntry* tex = kind_idx < projectile_textures_.size() ? projectile_textures_[kind_idx] : nullptr;
 
@@ -901,8 +926,8 @@ void Renderer25D::end_frame() {
     // 6. Bullet tracers & additive glows (muzzle flashes, explosions)
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_ADD);
     for (const auto& tr : tracers_) {
-        const ScreenPoint p0 = project_world_to_virtual(tr.start, frame_camera_.x);
-        const ScreenPoint p1 = project_world_to_virtual(tr.end, frame_camera_.x);
+        const ScreenPoint p0 = project_world_to_virtual(tr.start, frame_camera_.x, frame_camera_.y);
+        const ScreenPoint p1 = project_world_to_virtual(tr.end, frame_camera_.x, frame_camera_.y);
         const float min_x = std::min(p0.x, p1.x);
         const float len = std::max(4.0f, std::abs(p1.x - p0.x));
         SDL_SetRenderDrawColor(renderer_, tr.color.r, tr.color.g, tr.color.b, tr.color.a);
@@ -914,7 +939,7 @@ void Renderer25D::end_frame() {
         for (const auto& g : glows_) {
             const float ds = effective_scale(g.world_pos.y);
             const float rad = g.radius * ds;
-            const ScreenPoint pt = project_world_to_virtual(g.world_pos, frame_camera_.x);
+            const ScreenPoint pt = project_world_to_virtual(g.world_pos, frame_camera_.x, frame_camera_.y);
             SDL_SetTextureColorMod(glow->texture, g.color.r, g.color.g, g.color.b);
             SDL_SetTextureAlphaMod(glow->texture, g.color.a);
             const SDL_FRect dst = virtual_to_window(pt.x - rad, pt.y - rad, rad * 2.0f, rad * 2.0f, vp);
@@ -941,7 +966,7 @@ void Renderer25D::end_frame() {
                 const float h = w * (static_cast<float>(smoke_puff_tex_->height) /
                                      static_cast<float>(std::max(1, smoke_puff_tex_->width)));
                 const float cx = (hz.world_pos.x - frame_camera_.x) + hz.radius_x * o[0] * ds;
-                const float cy = hz.world_pos.y + o[1] * ds;
+                const float cy = (hz.world_pos.y - frame_camera_.y) + o[1] * ds;
                 const SDL_FRect dst = virtual_to_window(cx - w * 0.5f, cy - h * 0.5f, w, h, vp);
                 SDL_SetTextureAlphaMod(smoke_puff_tex_->texture, static_cast<std::uint8_t>(fade * 195.0f));
                 SDL_RenderTextureRotated(renderer_, smoke_puff_tex_->texture, nullptr, &dst, 0.0, nullptr,
@@ -963,7 +988,7 @@ void Renderer25D::end_frame() {
                 const float w = hz.radius_x * 1.45f * o[2] * ds;
                 const float h = hz.radius_y * 2.4f * o[2] * ds;
                 const float cx = (hz.world_pos.x - frame_camera_.x) + hz.radius_x * o[0] * ds;
-                const float cy = hz.world_pos.y + o[1] * ds;
+                const float cy = (hz.world_pos.y - frame_camera_.y) + o[1] * ds;
                 const SDL_FRect dst = virtual_to_window(cx - w * 0.5f, cy - h * 0.5f, w, h, vp);
                 SDL_SetTextureColorMod(puff->texture, 185, 198, 214);
                 SDL_SetTextureAlphaMod(puff->texture, static_cast<std::uint8_t>(fade * 145.0f));

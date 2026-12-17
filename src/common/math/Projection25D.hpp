@@ -46,8 +46,8 @@ struct ScreenPoint {
 };
 
 /// Projects world (x, y, z) into 1920x1080 virtual viewport coordinates.
-constexpr ScreenPoint project_world_to_virtual(const Vec3& world, float camera_x) noexcept {
-    return {world.x - camera_x, world.y - world.z};
+constexpr ScreenPoint project_world_to_virtual(const Vec3& world, float camera_x, float camera_y = 0.0f) noexcept {
+    return {world.x - camera_x, world.y - world.z - camera_y};
 }
 
 } // namespace undying

@@ -130,8 +130,11 @@ void MultiplayerScene::enter_match(const net::LobbyStateMsg& lobby) {
 
         renderer_.set_map(active_map_, registry_.gameplay_config());
         camera_.map_width = active_map_.width;
+        camera_.road_y_min = active_map_.road_y_min;
+        camera_.road_y_max = active_map_.road_y_max;
         camera_.circular_wrap = active_map_.circular_wrap;
         camera_.x = 0.0f;
+        camera_.y = 0.0f;
 
         for (const auto& obs_def : active_map_.obstacles) {
             VisualObstacle vo;
@@ -454,6 +457,9 @@ void MultiplayerScene::update(float dt) {
     // Smooth entity & projectile interpolation + animation playback
     const float lerp_t = 1.0f - std::exp(-18.0f * clamped_dt);
     float squad_sum_x = 0.0f;
+    float squad_sum_y = 0.0f;
+    float local_player_y = 0.0f;
+    bool has_local_player_y = false;
     int squad_count = 0;
 
     for (auto& [_, ve] : entities_) {
@@ -467,6 +473,11 @@ void MultiplayerScene::update(float dt) {
 
         if (ve.state.kind == net::NetEntityKind::Soldier && ve.state.alive) {
             squad_sum_x += ve.visual_pos.x;
+            squad_sum_y += ve.visual_pos.y;
+            if (ve.state.owner_player_id == net_.player_id()) {
+                local_player_y = ve.visual_pos.y;
+                has_local_player_y = true;
+            }
             ++squad_count;
         }
     }
@@ -484,12 +495,14 @@ void MultiplayerScene::update(float dt) {
 
     if (squad_count > 0) {
         const float centroid_x = squad_sum_x / static_cast<float>(squad_count);
+        const float target_y = has_local_player_y ? local_player_y : (squad_sum_y / static_cast<float>(squad_count));
         if (!camera_initialized_ && has_active_map_) {
             camera_.x = std::clamp(centroid_x - kVirtualWidth * 0.5f, 0.0f,
                                    std::max(0.0f, active_map_.width - kVirtualWidth));
+            camera_.y = camera_.desired_y_for(target_y);
             camera_initialized_ = true;
         } else {
-            camera_.follow(centroid_x, clamped_dt);
+            camera_.follow(centroid_x, target_y, clamped_dt);
         }
     }
     camera_.update_shake(clamped_dt);
@@ -1035,6 +1048,7 @@ void MultiplayerScene::render_imgui(bool& wants_leave_match) {
         if (ImGui::Checkbox("Foreground Parallax Occluders", &fg)) {
             renderer_.set_foreground_occluders_enabled(fg);
         }
+        ImGui::Checkbox("Vertical Camera Follow", &camera_.vertical_follow_enabled);
         bool dbg = renderer_.debug_overlay();
         if (ImGui::Checkbox("Debug Footprints (F2)", &dbg)) {
             renderer_.set_debug_overlay(dbg);

@@ -105,12 +105,13 @@ TEST_CASE("ContentRegistry loads all modular YAML manifests deterministically", 
 
     SECTION("Difficulty presets and map threat load from YAML") {
         const auto& normal = reg_a.difficulty_preset(1);
-        REQUIRE(normal.spawn_count_mult == Catch::Approx(1.0f));
+        REQUIRE(normal.spawn_count_mult == Catch::Approx(1.25f));
+        REQUIRE(normal.spawn_cooldown_mult == Catch::Approx(0.80f));
         REQUIRE(normal.hp_mult == Catch::Approx(1.0f));
         REQUIRE(normal.special_unlock_sec[0] == Catch::Approx(20.0f));
 
         const auto& easy = reg_a.difficulty_preset(0);
-        REQUIRE(easy.spawn_count_mult == Catch::Approx(0.70f));
+        REQUIRE(easy.spawn_count_mult == Catch::Approx(0.85f));
         REQUIRE(easy.loot_mult == Catch::Approx(1.25f));
 
         const auto& hard = reg_a.difficulty_preset(2);
@@ -118,7 +119,7 @@ TEST_CASE("ContentRegistry loads all modular YAML manifests deterministically", 
         REQUIRE(hard.witch_intro_progress == Catch::Approx(0.50f));
 
         const auto& nightmare = reg_a.difficulty_preset(3);
-        REQUIRE(nightmare.spawn_count_mult == Catch::Approx(1.55f));
+        REQUIRE(nightmare.spawn_count_mult == Catch::Approx(1.95f));
         REQUIRE(nightmare.hp_mult == Catch::Approx(1.55f));
         REQUIRE(nightmare.special_unlock_sec[0] == Catch::Approx(0.0f));
         REQUIRE(nightmare.witch_intro_progress == Catch::Approx(0.0f));

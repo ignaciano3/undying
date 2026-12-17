@@ -48,8 +48,11 @@ void SandboxScene::load_map(std::size_t map_index) {
 
     renderer_.set_map(*active_map_, registry_.gameplay_config());
     camera_.map_width = active_map_->width;
+    camera_.road_y_min = active_map_->road_y_min;
+    camera_.road_y_max = active_map_->road_y_max;
     camera_.circular_wrap = active_map_->circular_wrap;
     camera_.x = 0.0f;
+    camera_.y = 0.0f;
 
     obstacles_.clear();
     for (const auto& obs_def : active_map_->obstacles) {
@@ -107,6 +110,7 @@ void SandboxScene::select_soldier(std::size_t soldier_index) {
     if (active_map_) {
         camera_.x = std::clamp(player_.pos.x - kVirtualWidth * 0.5f, 0.0f,
                                std::max(0.0f, active_map_->width - kVirtualWidth));
+        camera_.y = camera_.desired_y_for(player_.pos.y);
     }
     get_anim_set(active_soldier_->sprite_dir);
 }
@@ -624,7 +628,7 @@ void SandboxScene::update(float dt) {
         }
     }
 
-    camera_.follow(player_.pos.x, clamped_dt);
+    camera_.follow(player_.pos.x, player_.pos.y, clamped_dt);
     camera_.update_shake(clamped_dt);
 }
 
@@ -755,6 +759,7 @@ void SandboxScene::render_imgui() {
     if (ImGui::Checkbox("Foreground Parallax Occluders", &fg_occ)) {
         renderer_.set_foreground_occluders_enabled(fg_occ);
     }
+    ImGui::Checkbox("Vertical Camera Follow", &camera_.vertical_follow_enabled);
     bool debug_boxes = renderer_.debug_overlay();
     if (ImGui::Checkbox("Debug Footprints & Road Band (F2)", &debug_boxes)) {
         renderer_.set_debug_overlay(debug_boxes);

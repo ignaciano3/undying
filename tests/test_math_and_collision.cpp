@@ -62,9 +62,11 @@ TEST_CASE("2.5D projection, depth scaling, and shadow height response", "[math][
     // Jumping upward (z > 0) shifts screenY upward while ground shadow stays smaller/softer
     const ScreenPoint grounded = project_world_to_virtual({500.0f, 980.0f, 0.0f}, 100.0f);
     const ScreenPoint airborne = project_world_to_virtual({500.0f, 980.0f, 120.0f}, 100.0f);
+    const ScreenPoint panned_y = project_world_to_virtual({500.0f, 980.0f, 0.0f}, 100.0f, -40.0f);
     REQUIRE(grounded.x == Catch::Approx(400.0f));
     REQUIRE(grounded.y == Catch::Approx(980.0f));
     REQUIRE(airborne.y == Catch::Approx(860.0f));
+    REQUIRE(panned_y.y == Catch::Approx(1020.0f));
 
     REQUIRE(DepthBand::shadow_height_scale(0.0f) == Catch::Approx(1.0f));
     REQUIRE(DepthBand::shadow_height_scale(150.0f) < 1.0f);
