@@ -62,6 +62,16 @@ Renderer25D::Renderer25D(SDL_Renderer* renderer, TextureCache& cache)
         p.alpha = p.foreground ? 0.55f : 0.32f;
         particles_.push_back(p);
     }
+
+    // Load pickup sprites (fallback to procedural shapes if any file is missing)
+    pickup_textures_[static_cast<std::size_t>(PickupVisualKind::Ammo)] =
+        cache_.load_trimmed("media/pickups/ammo_crate.png", SDL_SCALEMODE_NEAREST);
+    pickup_textures_[static_cast<std::size_t>(PickupVisualKind::Medkit)] =
+        cache_.load_trimmed("media/pickups/medkit.png", SDL_SCALEMODE_NEAREST);
+    pickup_textures_[static_cast<std::size_t>(PickupVisualKind::Pills)] =
+        cache_.load_trimmed("media/pickups/pain_pills.png", SDL_SCALEMODE_NEAREST);
+    pickup_textures_[static_cast<std::size_t>(PickupVisualKind::Grenade)] =
+        cache_.load_trimmed("media/pickups/grenade_pack.png", SDL_SCALEMODE_NEAREST);
 }
 
 void Renderer25D::set_map(const MapDef& map, const GameplayConfig& gameplay) {
@@ -576,80 +586,106 @@ void Renderer25D::end_frame() {
         } else if (item.kind == DrawKind::Pickup) {
             const auto& pk = pickups_[item.index];
             const float ds = effective_scale(pk.world_pos.y);
-            const float w = 48.0f * ds;
-            const float h = 36.0f * ds;
             const ScreenPoint pt = project_world_to_virtual(pk.world_pos, frame_camera_.x);
-            SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+            const std::size_t kind_idx = static_cast<std::size_t>(pk.kind);
+            const TextureEntry* tex = kind_idx < pickup_textures_.size() ? pickup_textures_[kind_idx] : nullptr;
 
-            if (pk.kind == PickupVisualKind::Medkit) {
-                // Red first-aid box with white cross
-                const SDL_FRect box = virtual_to_window(pt.x - w * 0.5f, pt.y - h, w, h, vp);
-                SDL_SetRenderDrawColor(renderer_, 205, 42, 52, 255);
-                SDL_RenderFillRect(renderer_, &box);
-                SDL_SetRenderDrawColor(renderer_, 255, 255, 255, 235);
-                SDL_RenderRect(renderer_, &box);
-                const SDL_FRect bar_h = virtual_to_window(pt.x - 11.0f * ds, pt.y - h * 0.5f - 3.5f * ds,
-                                                          22.0f * ds, 7.0f * ds, vp);
-                const SDL_FRect bar_v = virtual_to_window(pt.x - 3.5f * ds, pt.y - h * 0.5f - 11.0f * ds,
-                                                          7.0f * ds, 22.0f * ds, vp);
-                SDL_RenderFillRect(renderer_, &bar_h);
-                SDL_RenderFillRect(renderer_, &bar_v);
-            } else if (pk.kind == PickupVisualKind::Ammo) {
-                // Olive military ammo crate with lid + 3 golden brass bullet cartridges
-                const SDL_FRect box = virtual_to_window(pt.x - w * 0.5f, pt.y - h, w, h, vp);
-                SDL_SetRenderDrawColor(renderer_, 92, 82, 46, 255);
-                SDL_RenderFillRect(renderer_, &box);
-                const SDL_FRect lid = virtual_to_window(pt.x - w * 0.5f, pt.y - h, w, 7.0f * ds, vp);
-                SDL_SetRenderDrawColor(renderer_, 62, 54, 30, 255);
-                SDL_RenderFillRect(renderer_, &lid);
-                SDL_SetRenderDrawColor(renderer_, 240, 200, 80, 240);
-                SDL_RenderRect(renderer_, &box);
-                // 3 brass cartridges with copper tips
-                for (int b = -1; b <= 1; ++b) {
-                    const float bx = pt.x + static_cast<float>(b) * 11.0f * ds;
-                    const SDL_FRect casing = virtual_to_window(bx - 3.0f * ds, pt.y - 20.0f * ds, 6.0f * ds, 14.0f * ds, vp);
-                    SDL_SetRenderDrawColor(renderer_, 245, 205, 70, 255);
-                    SDL_RenderFillRect(renderer_, &casing);
-                    const SDL_FRect tip = virtual_to_window(bx - 2.0f * ds, pt.y - 25.0f * ds, 4.0f * ds, 5.0f * ds, vp);
-                    SDL_SetRenderDrawColor(renderer_, 215, 115, 45, 255);
-                    SDL_RenderFillRect(renderer_, &tip);
+            if (tex && tex->texture && tex->width > 0 && tex->height > 0) {
+                float target_h = 48.0f * ds;
+                if (pk.kind == PickupVisualKind::Grenade) {
+                    target_h = 54.0f * ds;
+                } else if (pk.kind == PickupVisualKind::Pills) {
+                    target_h = 46.0f * ds;
                 }
-            } else if (pk.kind == PickupVisualKind::Pills) {
-                // Bright white/blue pill bottle with amber cap & orange/white capsule icon
-                const float bw = 30.0f * ds;
-                const float bh = 38.0f * ds;
-                const SDL_FRect bottle = virtual_to_window(pt.x - bw * 0.5f, pt.y - bh + 6.0f * ds, bw, bh - 6.0f * ds, vp);
-                SDL_SetRenderDrawColor(renderer_, 220, 242, 255, 255);
-                SDL_RenderFillRect(renderer_, &bottle);
-                const SDL_FRect cap = virtual_to_window(pt.x - bw * 0.42f, pt.y - bh, bw * 0.84f, 8.0f * ds, vp);
-                SDL_SetRenderDrawColor(renderer_, 50, 175, 235, 255);
-                SDL_RenderFillRect(renderer_, &cap);
-                // Two-tone capsule across label
-                const SDL_FRect cap_l = virtual_to_window(pt.x - 9.0f * ds, pt.y - 19.0f * ds, 9.0f * ds, 7.0f * ds, vp);
-                const SDL_FRect cap_r = virtual_to_window(pt.x, pt.y - 19.0f * ds, 9.0f * ds, 7.0f * ds, vp);
-                SDL_SetRenderDrawColor(renderer_, 245, 115, 45, 255);
-                SDL_RenderFillRect(renderer_, &cap_l);
-                SDL_SetRenderDrawColor(renderer_, 45, 155, 230, 255);
-                SDL_RenderFillRect(renderer_, &cap_r);
-                SDL_SetRenderDrawColor(renderer_, 45, 130, 185, 240);
-                SDL_RenderRect(renderer_, &bottle);
+                const float aspect = static_cast<float>(tex->width) / static_cast<float>(tex->height);
+                const float draw_h = target_h;
+                const float draw_w = draw_h * aspect;
+                const SDL_FRect dst = virtual_to_window(
+                    pt.x - draw_w * tex->anchor_x,
+                    pt.y - draw_h + 4.0f * ds,
+                    draw_w, draw_h, vp);
+
+                const float depth_t = depth_band_.normalized_depth(pk.world_pos.y);
+                const float depth_shade = depth_scaling_enabled_ ? (0.88f + 0.12f * depth_t) : 1.0f;
+                const auto shade = static_cast<std::uint8_t>(std::clamp(depth_shade * 255.0f, 0.0f, 255.0f));
+                SDL_SetTextureColorMod(tex->texture, shade, shade, shade);
+                SDL_RenderTexture(renderer_, tex->texture, nullptr, &dst);
+                SDL_SetTextureColorMod(tex->texture, 255, 255, 255);
             } else {
-                // Tactical green grenade box + round grenade body & yellow pin/spoon
-                const SDL_FRect box = virtual_to_window(pt.x - w * 0.5f, pt.y - h, w, h, vp);
-                SDL_SetRenderDrawColor(renderer_, 46, 78, 44, 255);
-                SDL_RenderFillRect(renderer_, &box);
-                SDL_SetRenderDrawColor(renderer_, 165, 220, 110, 230);
-                SDL_RenderRect(renderer_, &box);
-                // Grenade body + fuse + yellow safety ring
-                const SDL_FRect body = virtual_to_window(pt.x - 9.0f * ds, pt.y - 24.0f * ds, 18.0f * ds, 18.0f * ds, vp);
-                SDL_SetRenderDrawColor(renderer_, 115, 175, 75, 255);
-                SDL_RenderFillRect(renderer_, &body);
-                const SDL_FRect fuse = virtual_to_window(pt.x - 4.0f * ds, pt.y - 30.0f * ds, 8.0f * ds, 6.0f * ds, vp);
-                SDL_SetRenderDrawColor(renderer_, 190, 195, 200, 255);
-                SDL_RenderFillRect(renderer_, &fuse);
-                const SDL_FRect pin = virtual_to_window(pt.x + 4.0f * ds, pt.y - 31.0f * ds, 7.0f * ds, 7.0f * ds, vp);
-                SDL_SetRenderDrawColor(renderer_, 255, 220, 55, 255);
-                SDL_RenderRect(renderer_, &pin);
+                const float w = 48.0f * ds;
+                const float h = 36.0f * ds;
+                SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+
+                if (pk.kind == PickupVisualKind::Medkit) {
+                    // Red first-aid box with white cross
+                    const SDL_FRect box = virtual_to_window(pt.x - w * 0.5f, pt.y - h, w, h, vp);
+                    SDL_SetRenderDrawColor(renderer_, 205, 42, 52, 255);
+                    SDL_RenderFillRect(renderer_, &box);
+                    SDL_SetRenderDrawColor(renderer_, 255, 255, 255, 235);
+                    SDL_RenderRect(renderer_, &box);
+                    const SDL_FRect bar_h = virtual_to_window(pt.x - 11.0f * ds, pt.y - h * 0.5f - 3.5f * ds,
+                                                              22.0f * ds, 7.0f * ds, vp);
+                    const SDL_FRect bar_v = virtual_to_window(pt.x - 3.5f * ds, pt.y - h * 0.5f - 11.0f * ds,
+                                                              7.0f * ds, 22.0f * ds, vp);
+                    SDL_RenderFillRect(renderer_, &bar_h);
+                    SDL_RenderFillRect(renderer_, &bar_v);
+                } else if (pk.kind == PickupVisualKind::Ammo) {
+                    // Olive military ammo crate with lid + 3 golden brass bullet cartridges
+                    const SDL_FRect box = virtual_to_window(pt.x - w * 0.5f, pt.y - h, w, h, vp);
+                    SDL_SetRenderDrawColor(renderer_, 92, 82, 46, 255);
+                    SDL_RenderFillRect(renderer_, &box);
+                    const SDL_FRect lid = virtual_to_window(pt.x - w * 0.5f, pt.y - h, w, 7.0f * ds, vp);
+                    SDL_SetRenderDrawColor(renderer_, 62, 54, 30, 255);
+                    SDL_RenderFillRect(renderer_, &lid);
+                    SDL_SetRenderDrawColor(renderer_, 240, 200, 80, 240);
+                    SDL_RenderRect(renderer_, &box);
+                    // 3 brass cartridges with copper tips
+                    for (int b = -1; b <= 1; ++b) {
+                        const float bx = pt.x + static_cast<float>(b) * 11.0f * ds;
+                        const SDL_FRect casing = virtual_to_window(bx - 3.0f * ds, pt.y - 20.0f * ds, 6.0f * ds, 14.0f * ds, vp);
+                        SDL_SetRenderDrawColor(renderer_, 245, 205, 70, 255);
+                        SDL_RenderFillRect(renderer_, &casing);
+                        const SDL_FRect tip = virtual_to_window(bx - 2.0f * ds, pt.y - 25.0f * ds, 4.0f * ds, 5.0f * ds, vp);
+                        SDL_SetRenderDrawColor(renderer_, 215, 115, 45, 255);
+                        SDL_RenderFillRect(renderer_, &tip);
+                    }
+                } else if (pk.kind == PickupVisualKind::Pills) {
+                    // Bright white/blue pill bottle with amber cap & orange/white capsule icon
+                    const float bw = 30.0f * ds;
+                    const float bh = 38.0f * ds;
+                    const SDL_FRect bottle = virtual_to_window(pt.x - bw * 0.5f, pt.y - bh + 6.0f * ds, bw, bh - 6.0f * ds, vp);
+                    SDL_SetRenderDrawColor(renderer_, 220, 242, 255, 255);
+                    SDL_RenderFillRect(renderer_, &bottle);
+                    const SDL_FRect cap = virtual_to_window(pt.x - bw * 0.42f, pt.y - bh, bw * 0.84f, 8.0f * ds, vp);
+                    SDL_SetRenderDrawColor(renderer_, 50, 175, 235, 255);
+                    SDL_RenderFillRect(renderer_, &cap);
+                    // Two-tone capsule across label
+                    const SDL_FRect cap_l = virtual_to_window(pt.x - 9.0f * ds, pt.y - 19.0f * ds, 9.0f * ds, 7.0f * ds, vp);
+                    const SDL_FRect cap_r = virtual_to_window(pt.x, pt.y - 19.0f * ds, 9.0f * ds, 7.0f * ds, vp);
+                    SDL_SetRenderDrawColor(renderer_, 245, 115, 45, 255);
+                    SDL_RenderFillRect(renderer_, &cap_l);
+                    SDL_SetRenderDrawColor(renderer_, 45, 155, 230, 255);
+                    SDL_RenderFillRect(renderer_, &cap_r);
+                    SDL_SetRenderDrawColor(renderer_, 45, 130, 185, 240);
+                    SDL_RenderRect(renderer_, &bottle);
+                } else {
+                    // Tactical green grenade box + round grenade body & yellow pin/spoon
+                    const SDL_FRect box = virtual_to_window(pt.x - w * 0.5f, pt.y - h, w, h, vp);
+                    SDL_SetRenderDrawColor(renderer_, 46, 78, 44, 255);
+                    SDL_RenderFillRect(renderer_, &box);
+                    SDL_SetRenderDrawColor(renderer_, 165, 220, 110, 230);
+                    SDL_RenderRect(renderer_, &box);
+                    // Grenade body + fuse + yellow safety ring
+                    const SDL_FRect body = virtual_to_window(pt.x - 9.0f * ds, pt.y - 24.0f * ds, 18.0f * ds, 18.0f * ds, vp);
+                    SDL_SetRenderDrawColor(renderer_, 115, 175, 75, 255);
+                    SDL_RenderFillRect(renderer_, &body);
+                    const SDL_FRect fuse = virtual_to_window(pt.x - 4.0f * ds, pt.y - 30.0f * ds, 8.0f * ds, 6.0f * ds, vp);
+                    SDL_SetRenderDrawColor(renderer_, 190, 195, 200, 255);
+                    SDL_RenderFillRect(renderer_, &fuse);
+                    const SDL_FRect pin = virtual_to_window(pt.x + 4.0f * ds, pt.y - 31.0f * ds, 7.0f * ds, 7.0f * ds, vp);
+                    SDL_SetRenderDrawColor(renderer_, 255, 220, 55, 255);
+                    SDL_RenderRect(renderer_, &pin);
+                }
             }
         } else if (item.kind == DrawKind::Sprite) {
             const auto& sp = sprites_[item.index];

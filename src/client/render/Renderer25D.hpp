@@ -8,6 +8,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -201,6 +202,7 @@ private:
     Camera25D frame_camera_{};
     std::vector<ResolvedLayer> layers_;
     const TextureEntry* foreground_silhouette_tex_ = nullptr;
+    std::array<const TextureEntry*, 4> pickup_textures_{};
 
     float mood_pale_blend_ = 0.0f;
     bool foreground_enabled_ = true;
