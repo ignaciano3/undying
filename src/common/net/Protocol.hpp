@@ -11,7 +11,7 @@
 
 namespace undying::net {
 
-inline constexpr std::uint16_t kProtocolVersion = 7;
+inline constexpr std::uint16_t kProtocolVersion = 8;
 inline constexpr std::uint8_t kChannelReliable = 0;
 inline constexpr std::uint8_t kChannelUnreliable = 1;
 inline constexpr std::uint32_t kBotPlayerIdBase = 0x40000000u;
@@ -351,6 +351,7 @@ struct NetPickupState {
 };
 
 struct WorldSnapshotMsg {
+    std::uint32_t match_id = 0;
     std::uint32_t server_tick = 0;
     std::uint32_t last_input_seq = 0;
     float elapsed_sec = 0.0f;

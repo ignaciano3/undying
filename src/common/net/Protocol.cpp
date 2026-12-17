@@ -385,6 +385,7 @@ std::optional<ClientInputMsg> decode_client_input(const std::uint8_t* data, std:
 std::vector<std::uint8_t> encode_world_snapshot(const WorldSnapshotMsg& msg) {
     ByteWriter w;
     w.write_u8(static_cast<std::uint8_t>(MsgType::WorldSnapshotMsg));
+    w.write_u32(msg.match_id);
     w.write_u32(msg.server_tick);
     w.write_u32(msg.last_input_seq);
     w.write_f32(msg.elapsed_sec);
@@ -469,7 +470,8 @@ std::optional<WorldSnapshotMsg> decode_world_snapshot(const std::uint8_t* data, 
     WorldSnapshotMsg msg;
     std::uint8_t match_bits = 0;
     std::uint16_t ent_count = 0;
-    if (!consume_header(r, MsgType::WorldSnapshotMsg) || !r.read_u32(msg.server_tick) ||
+    if (!consume_header(r, MsgType::WorldSnapshotMsg) || !r.read_u32(msg.match_id) ||
+        !r.read_u32(msg.server_tick) ||
         !r.read_u32(msg.last_input_seq) || !r.read_f32(msg.elapsed_sec) || !r.read_u32(msg.kills) ||
         !r.read_u32(msg.bullets_fired) || !read_enum(r, msg.director_phase, DirectorPhase::Relax) ||
         !r.read_u16(msg.wave_number) || !r.read_u16(msg.remaining_enemies) || !r.read_f32(msg.campaign_progress) ||

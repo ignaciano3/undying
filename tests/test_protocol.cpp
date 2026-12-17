@@ -127,7 +127,7 @@ TEST_CASE("Protocol encodes and decodes all control & lobby messages cleanly", "
         REQUIRE(lod.has_value());
         REQUIRE(lod->difficulty == Difficulty::Easy);
 
-        REQUIRE(kProtocolVersion == 7);
+        REQUIRE(kProtocolVersion == 8);
         auto bad_difficulty = dcb;
         bad_difficulty.back() = 9; // difficulty is the final byte; 9 is out of range
         const auto bad_decoded = decode_create_match_req(bad_difficulty.data(), bad_difficulty.size());
@@ -148,6 +148,7 @@ TEST_CASE("Protocol encodes and decodes inputs, snapshots, and combat events", "
     REQUIRE(id->throw_charge == Catch::Approx(0.8f));
 
     WorldSnapshotMsg snap;
+    snap.match_id = 42;
     snap.server_tick = 120;
     snap.last_input_seq = 55;
     snap.elapsed_sec = 2.0f;
@@ -194,6 +195,7 @@ TEST_CASE("Protocol encodes and decodes inputs, snapshots, and combat events", "
     const auto sb = encode_world_snapshot(snap);
     const auto sd = decode_world_snapshot(sb.data(), sb.size());
     REQUIRE(sd.has_value());
+    REQUIRE(sd->match_id == 42);
     REQUIRE(sd->server_tick == 120);
     REQUIRE(sd->kills == 3);
     REQUIRE(sd->paused);
@@ -268,6 +270,7 @@ TEST_CASE("Authoritative MatchRoom enforces lobby rules and simulates player mov
     REQUIRE(room.started());
 
     const auto snap0 = room.build_snapshot_for(1);
+    REQUIRE(snap0.match_id == 1001);
     float start_x = 0.0f;
     for (const auto& e : snap0.entities) {
         if (e.owner_player_id == 1) start_x = e.pos.x;

@@ -57,6 +57,7 @@ void NetworkClient::disconnect() {
     latest_snapshot_.reset();
     leaderboards_.reset();
     match_result_.reset();
+    snapshot_counter_ = 0;
     combat_events_.clear();
 }
 
@@ -101,6 +102,7 @@ void NetworkClient::leave_match() {
     lobby_state_.reset();
     latest_snapshot_.reset();
     match_result_.reset();
+    snapshot_counter_ = 0;
     combat_events_.clear();
 }
 
@@ -169,7 +171,14 @@ void NetworkClient::handle_packet(const std::uint8_t* data, std::size_t size) {
         }
         case net::MsgType::LobbyStateMsg: {
             if (auto lobby = net::decode_lobby_state(data, size)) {
+                const bool changed_match = !lobby_state_ || lobby_state_->match_id != lobby->match_id;
                 lobby_state_ = std::move(*lobby);
+                if (changed_match) {
+                    latest_snapshot_.reset();
+                    match_result_.reset();
+                    snapshot_counter_ = 0;
+                    combat_events_.clear();
+                }
             }
             break;
         }
@@ -181,6 +190,9 @@ void NetworkClient::handle_packet(const std::uint8_t* data, std::size_t size) {
         }
         case net::MsgType::WorldSnapshotMsg: {
             if (auto snap = net::decode_world_snapshot(data, size)) {
+                if (!lobby_state_ || !lobby_state_->started || snap->match_id != lobby_state_->match_id) {
+                    break;
+                }
                 if (!latest_snapshot_ || snap->server_tick >= latest_snapshot_->server_tick) {
                     latest_snapshot_ = std::move(*snap);
                     ++snapshot_counter_;

@@ -27,23 +27,28 @@ endif()
 # Vendored dependencies
 add_subdirectory(vendor)
 
-# Helper to stage config/ (and optionally media/) next to an executable
+# Helper to stage config/ (and optionally media/) next to an executable.
+# Runs on every build, not just when the executable relinks, so config/media
+# edits never leave stale staged files behind.
 function(undying_stage_runtime_files target_name)
     cmake_parse_arguments(ARG "WITH_MEDIA" "" "" ${ARGN})
-    add_custom_command(TARGET ${target_name} POST_BUILD
+    set(_stage_commands
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_SOURCE_DIR}/config"
             "$<TARGET_FILE_DIR:${target_name}>/config"
-        COMMENT "Staging config/ for ${target_name}"
     )
     if(ARG_WITH_MEDIA)
-        add_custom_command(TARGET ${target_name} POST_BUILD
+        list(APPEND _stage_commands
             COMMAND ${CMAKE_COMMAND} -E copy_directory
                 "${CMAKE_SOURCE_DIR}/media"
                 "$<TARGET_FILE_DIR:${target_name}>/media"
-            COMMENT "Staging media/ for ${target_name}"
         )
     endif()
+    add_custom_target(${target_name}_stage_runtime ALL
+        ${_stage_commands}
+        DEPENDS ${target_name}
+        COMMENT "Staging runtime files for ${target_name}"
+    )
 endfunction()
 
 # Core libraries & executables

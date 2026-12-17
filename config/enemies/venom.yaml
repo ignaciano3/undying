@@ -3,7 +3,7 @@ display_name: Venom
 sprite_dir: media/characters/Venom
 behavior_profile: corrosive_spitter
 is_special: true
-max_health: 105.0
+max_health: 125.0
 walk_speed: 95.0
 run_speed: 165.0
 damage: 14.0
