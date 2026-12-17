@@ -3,18 +3,18 @@ display_name: Jumper
 sprite_dir: media/characters/Jumper
 behavior_profile: leap_pinner
 is_special: true
-max_health: 90.0
-walk_speed: 110.0
-run_speed: 220.0
+max_health: 115.0
+walk_speed: 120.0
+run_speed: 245.0
 damage: 22.0
-attack_range: 260.0
-sight_radius: 560.0
+attack_range: 390.0
+sight_radius: 640.0
 footprint_half_w: 18.0
 footprint_half_d: 11.0
 height: 88.0
 director_cost: 4
 params:
-  crouch_telegraph_sec: 0.65
-  leap_velocity_z: 360.0
-  leap_cooldown_sec: 5.5
+  crouch_telegraph_sec: 0.40
+  leap_velocity_z: 430.0
+  leap_cooldown_sec: 3.5
   pin_dps: 12.0

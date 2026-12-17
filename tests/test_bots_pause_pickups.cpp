@@ -444,6 +444,136 @@ TEST_CASE("Enemies spread across depth lanes and Specials flank or leap diagonal
         REQUIRE(find_player(room.build_snapshot_for(1), 1)->health < hp_before);
     }
 
+    SECTION("Jumper completes leap under non-lethal rifle fire") {
+        MatchRoom room(7010, GameMode::ClearTheZone, *map, 710, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Shooter", "idf", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+
+        room.set_player_position_for_test(1, {1000.0f, 950.0f, 0.0f}, true);
+        const std::uint32_t jid = room.spawn_enemy_at("jumper", {1340.0f, 950.0f, 0.0f}, false, true);
+        const float hp_before = find_player(room.build_snapshot_for(1), 1)->health;
+
+        bool saw_high_air = false;
+        bool saw_damaged_jumper = false;
+        std::uint32_t seq = 1;
+        for (int i = 0; i < 240; ++i) {
+            const auto pre_snap = room.build_snapshot_for(1);
+            const auto* p_pre = find_player(pre_snap, 1);
+            const auto* j_pre = find_entity(pre_snap, jid);
+            float move_y = 0.0f;
+            if (i < 55 && p_pre && j_pre) {
+                const float dy = j_pre->pos.y - p_pre->pos.y;
+                if (std::abs(dy) > 4.0f) {
+                    move_y = std::clamp(dy / 12.0f, -1.0f, 1.0f);
+                }
+            }
+            const bool fire_now = (i == 28 || i == 50);
+            room.submit_input(1, {seq++, 0.0f, move_y, fire_now ? InputFlags::kShoot : std::uint16_t{0}, 0.0f});
+            room.tick(1.0f / 60.0f);
+            const auto snap = room.build_snapshot_for(1);
+            const auto* j = find_entity(snap, jid);
+            if (j) {
+                if (j->health < j->max_health) saw_damaged_jumper = true;
+                if (j->pos.z > 40.0f) saw_high_air = true;
+            }
+        }
+        REQUIRE(saw_damaged_jumper);
+        REQUIRE(saw_high_air);
+        REQUIRE(find_player(room.build_snapshot_for(1), 1)->health < hp_before);
+    }
+
+    SECTION("Melee shove interrupts a leaping Jumper mid-air") {
+        MatchRoom room(7011, GameMode::ClearTheZone, *map, 711, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Shover", "idf", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+
+        room.set_player_position_for_test(1, {1000.0f, 950.0f, 0.0f}, true);
+        const std::uint32_t jid = room.spawn_enemy_at("jumper", {1220.0f, 950.0f, 0.0f}, false, true);
+        const float hp_before = find_player(room.build_snapshot_for(1), 1)->health;
+
+        bool shoved = false;
+        bool interrupted = false;
+        std::uint32_t seq = 1;
+        for (int i = 0; i < 180; ++i) {
+            const auto pre_snap = room.build_snapshot_for(1);
+            const auto* j_pre = find_entity(pre_snap, jid);
+            std::uint16_t flags = 0;
+            if (!shoved && j_pre && j_pre->pos.z > 10.0f && (j_pre->pos.x - 1000.0f) <= 135.0f) {
+                flags = InputFlags::kShove;
+                shoved = true;
+            }
+            room.submit_input(1, {seq++, 0.0f, 0.0f, flags, 0.0f});
+            room.tick(1.0f / 60.0f);
+            if (flags == InputFlags::kShove) {
+                const auto* j_post = find_entity(room.build_snapshot_for(1), jid);
+                if (j_post && j_post->anim_state != NetAnimState::Jump && j_post->vel_x > 0.0f) {
+                    interrupted = true;
+                }
+            }
+        }
+        REQUIRE(shoved);
+        REQUIRE(interrupted);
+        const auto* p1 = find_player(room.build_snapshot_for(1), 1);
+        REQUIRE(p1 != nullptr);
+        REQUIRE(p1->health == Catch::Approx(hp_before));
+        REQUIRE_FALSE(p1->pinned);
+    }
+
+    SECTION("Jumper does not phantom-melee from 150px while on leap cooldown") {
+        MatchRoom room(7012, GameMode::ClearTheZone, *map, 712, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Target", "idf", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+
+        room.set_player_position_for_test(1, {1000.0f, 950.0f, 0.0f}, true);
+        const std::uint32_t jid = room.spawn_enemy_at("jumper", {1150.0f, 950.0f, 0.0f}, false, true);
+        const float hp_before = find_player(room.build_snapshot_for(1), 1)->health;
+
+        for (int i = 0; i < 15; ++i) {
+            room.tick(1.0f / 60.0f);
+        }
+        REQUIRE(find_player(room.build_snapshot_for(1), 1)->health == Catch::Approx(hp_before));
+
+        bool saw_high_air = false;
+        for (int i = 15; i < 240; ++i) {
+            room.tick(1.0f / 60.0f);
+            const auto* j = find_entity(room.build_snapshot_for(1), jid);
+            if (j && j->pos.z > 40.0f) {
+                saw_high_air = true;
+            }
+        }
+        REQUIRE(saw_high_air);
+        REQUIRE(find_player(room.build_snapshot_for(1), 1)->health < hp_before);
+    }
+
+    SECTION("Jumper leaps across wide off-lane and mid-range offsets") {
+        MatchRoom room(7013, GameMode::ClearTheZone, *map, 713, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Target", "idf", err));
+        REQUIRE(room.start_match(err));
+        room.clear_enemies_for_test();
+
+        room.set_player_position_for_test(1, {1000.0f, 970.0f, 0.0f}, true);
+        const std::uint32_t jid = room.spawn_enemy_at("jumper", {1350.0f, 810.0f, 0.0f}, false, true);
+        const float hp_before = find_player(room.build_snapshot_for(1), 1)->health;
+
+        bool saw_high_air = false;
+        for (int i = 0; i < 240; ++i) {
+            room.tick(1.0f / 60.0f);
+            const auto* j = find_entity(room.build_snapshot_for(1), jid);
+            if (j && j->pos.z > 40.0f) {
+                saw_high_air = true;
+            }
+        }
+        REQUIRE(saw_high_air);
+        REQUIRE(find_player(room.build_snapshot_for(1), 1)->health < hp_before);
+    }
+
     SECTION("Venom moves off the player's horizontal line and spits from the side") {
         MatchRoom room(7003, GameMode::ClearTheZone, *map, 703, registry);
         std::string err;

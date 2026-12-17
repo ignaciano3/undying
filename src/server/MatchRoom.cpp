@@ -388,7 +388,7 @@ std::uint32_t MatchRoom::spawn_enemy_at(std::string_view enemy_id, Vec3 pos, boo
     enemy.speed_mult = speed_mult * preset_.speed_mult;
     enemy.damage_mult = dmg_mult * preset_.damage_mult;
     enemy.alerted = alerted;
-    enemy.special_cooldown = 1.5f;
+    enemy.special_cooldown = (edef->behavior_profile == "leap_pinner") ? 0.35f : 1.5f;
 
     const std::uint32_t h = enemy.entity_id * 2654435761u ^ seed_;
     const float sign = ((enemy.entity_id % 2u) == 0u) ? 1.0f : -1.0f;
@@ -1014,9 +1014,15 @@ void MatchRoom::apply_damage_to_enemy(SimActor& enemy, float amount, float knock
         enemy.special_cooldown = 0.0f; // Trigger scream immediately on next AI step
     }
 
+    const bool is_jumper = (edef && edef->behavior_profile == "leap_pinner");
+    const bool was_pinning = (enemy.pinning_target_id != 0);
+    const bool jumper_poised =
+        is_jumper && !explosive && !was_pinning && (enemy.leaping || enemy.telegraph_timer > 0.0f);
+    const float kb_scale = jumper_poised ? 0.25f : 1.0f;
+
     enemy.health -= final_damage;
     enemy.hit_flash = 1.0f;
-    enemy.vel.x += knockback_x;
+    enemy.vel.x += knockback_x * kb_scale;
     if (knockback_z > 0.0f) {
         enemy.vel.z = std::max(enemy.vel.z, knockback_z);
     }
@@ -1027,14 +1033,28 @@ void MatchRoom::apply_damage_to_enemy(SimActor& enemy, float amount, float knock
         enemy.alive = false;
         enemy.guarding = false;
         enemy.leaping = false;
+        enemy.telegraph_timer = 0.0f;
         enemy.anim = net::NetAnimState::Dead;
         ++kills_;
-    } else if (!enemy.guarding || pierces_guard || explosive) {
-        if (enemy.pinning_target_id != 0 && (explosive || final_damage >= 25.0f)) {
+    } else if (explosive) {
+        if (was_pinning) {
+            release_pin_from_jumper(enemy);
+        }
+        enemy.leaping = false;
+        enemy.telegraph_timer = 0.0f;
+        enemy.anim = net::NetAnimState::Hurt;
+        enemy.action_lock_timer = std::max(enemy.action_lock_timer, 0.22f);
+    } else if (jumper_poised) {
+        // Non-explosive gunfire damages a crouching or airborne Jumper without freezing
+        // telegraph_timer, overwriting anim, or skipping landing impact; lethal damage,
+        // melee shove, smoke stun, and explosions still counter it.
+    } else if (!enemy.guarding || pierces_guard) {
+        if (was_pinning && final_damage >= 25.0f) {
             release_pin_from_jumper(enemy);
         }
         enemy.anim = net::NetAnimState::Hurt;
-        enemy.action_lock_timer = std::max(enemy.action_lock_timer, 0.22f);
+        const float lock_sec = (is_jumper && !was_pinning) ? 0.06f : 0.22f;
+        enemy.action_lock_timer = std::max(enemy.action_lock_timer, lock_sec);
     }
 }
 
@@ -1670,6 +1690,7 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
         enemy.vel.x *= drag;
         enemy.vel.y *= drag;
     }
+    const bool was_leaping = enemy.leaping;
     if (enemy.pos.z > 0.0f || enemy.vel.z > 0.0f) {
         enemy.pos.z += enemy.vel.z * dt;
         enemy.vel.z -= kGravityZ * dt;
@@ -1680,6 +1701,7 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
             enemy.leaping = false;
         }
     }
+    const bool just_landed_from_leap = was_leaping && !enemy.leaping;
 
     if (!enemy.alive) {
         enemy.anim = net::NetAnimState::Dead;
@@ -1727,9 +1749,12 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
     const bool depth_aligned = enemy.footprint().aligned_in_depth(target->footprint());
 
     // 2. Airborne Jumper landing impact check
-    if (edef->behavior_profile == "leap_pinner" && enemy.leaping) {
-        enemy.anim = net::NetAnimState::Jump;
-        if (enemy.pos.z < 55.0f && abs_dx <= 52.0f && abs_dy <= 34.0f && target->alive) {
+    if (edef->behavior_profile == "leap_pinner" && (enemy.leaping || just_landed_from_leap)) {
+        if (enemy.leaping) {
+            enemy.anim = net::NetAnimState::Jump;
+        }
+        const bool descending_or_landed = just_landed_from_leap || (enemy.vel.z <= 0.0f && enemy.pos.z < 55.0f);
+        if (descending_or_landed && abs_dx <= 58.0f && abs_dy <= 38.0f && target->alive) {
             enemy.leaping = false;
             enemy.pos.z = 0.0f;
             enemy.vel = {};
@@ -1739,8 +1764,11 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
                 target->pinned_by_entity_id = enemy.entity_id;
                 pending_events_.push_back({net::CombatEventKind::PinStart, target->pos, 0.0f, 44.0f, 0});
             }
+            return;
         }
-        return;
+        if (enemy.leaping) {
+            return;
+        }
     }
 
     // 3. Witch passive / startled scream behavior
@@ -1796,22 +1824,22 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
             enemy.telegraph_timer -= dt;
             enemy.anim = net::NetAnimState::CrouchTelegraph;
             if (enemy.telegraph_timer <= 0.0f && !stunned) {
-                const float leap_z = enemy_param(*edef, "leap_velocity_z", 360.0f);
+                const float leap_z = enemy_param(*edef, "leap_velocity_z", 430.0f);
                 const float air_time = std::max(0.35f, (2.0f * leap_z) / kGravityZ);
                 const float effective_air_t = std::max(0.25f, (1.0f - std::exp(-1.4f * air_time)) / 1.4f);
                 enemy.leaping = true;
                 enemy.vel.z = leap_z;
-                enemy.vel.x = std::clamp(dx / effective_air_t, -520.0f, 520.0f);
-                enemy.vel.y = std::clamp(dy / effective_air_t, -260.0f, 260.0f);
-                enemy.special_cooldown = enemy_param(*edef, "leap_cooldown_sec", 5.5f);
+                enemy.vel.x = std::clamp(dx / effective_air_t, -820.0f, 820.0f);
+                enemy.vel.y = std::clamp(dy / effective_air_t, -390.0f, 390.0f);
+                enemy.special_cooldown = enemy_param(*edef, "leap_cooldown_sec", 3.5f);
                 enemy.anim = net::NetAnimState::Jump;
             }
             return;
         }
         const float dist_2d = std::hypot(dx, dy);
-        if (!stunned && enemy.special_cooldown <= 0.0f && dist_2d >= 85.0f && abs_dx <= edef->attack_range &&
-            abs_dy <= 145.0f) {
-            enemy.telegraph_timer = enemy_param(*edef, "crouch_telegraph_sec", 0.65f);
+        if (!stunned && enemy.special_cooldown <= 0.0f && dist_2d >= 75.0f && abs_dx <= edef->attack_range &&
+            abs_dy <= 185.0f) {
+            enemy.telegraph_timer = enemy_param(*edef, "crouch_telegraph_sec", 0.40f);
             enemy.anim = net::NetAnimState::CrouchTelegraph;
             return;
         }
@@ -1905,7 +1933,10 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
     }
 
     // Standard melee attack when in footprint edge-to-edge reach & depth contact
-    const float melee_reach = enemy.half_w + target->half_w + std::max(18.0f, edef->attack_range * 0.55f);
+    const bool uses_ranged_attack_range =
+        (edef->behavior_profile == "leap_pinner" || edef->behavior_profile == "corrosive_spitter");
+    const float reach_bonus = uses_ranged_attack_range ? 26.0f : std::max(18.0f, edef->attack_range * 0.55f);
+    const float melee_reach = enemy.half_w + target->half_w + reach_bonus;
     const bool melee_depth_ok = depth_aligned || (abs_dy <= (enemy.half_d + target->half_d + 8.0f));
     if (abs_dx <= melee_reach && melee_depth_ok) {
         enemy.guarding = false;
