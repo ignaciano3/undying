@@ -49,10 +49,37 @@ TEST_CASE("ContentRegistry loads all modular YAML manifests deterministically", 
         REQUIRE(reg_a.find_enemy("venom") != nullptr);
     }
 
-    SECTION("Maps, chunks, and music playlists load properly") {
+    SECTION("Maps, chunks, music playlists, and referenced media assets load properly") {
+        const std::filesystem::path repo_root = config_dir.parent_path();
+        REQUIRE(reg_a.maps().size() == 4);
         REQUIRE(reg_a.find_map("war_street_arena") != nullptr);
+        REQUIRE(reg_a.find_map("war_industrial_arena") != nullptr);
+        REQUIRE(reg_a.find_map("war_sunset_arena") != nullptr);
+        REQUIRE(reg_a.find_map("war_night_arena") != nullptr);
+
+        for (const auto& m : reg_a.maps()) {
+            REQUIRE_FALSE(m.layers.empty());
+            for (const auto& layer : m.layers) {
+                REQUIRE(std::filesystem::exists(repo_root / layer.texture_bright));
+                if (!layer.texture_pale.empty()) {
+                    REQUIRE(std::filesystem::exists(repo_root / layer.texture_pale));
+                }
+            }
+            for (const auto& obs : m.obstacles) {
+                REQUIRE(std::filesystem::exists(repo_root / m.theme_dir / "Bright" / (obs.kind + ".png")));
+            }
+        }
+
         REQUIRE(reg_a.chunks().size() >= 3);
         REQUIRE(reg_a.audio_config().playlists.contains("menu"));
-        REQUIRE_FALSE(reg_a.audio_config().playlists.at("menu").tracks.empty());
+        for (const auto& [_, pl] : reg_a.audio_config().playlists) {
+            REQUIRE_FALSE(pl.tracks.empty());
+            for (const auto& track : pl.tracks) {
+                REQUIRE(std::filesystem::exists(repo_root / track));
+            }
+        }
+        for (const auto& [_, sfx_path] : reg_a.audio_config().sfx_files) {
+            REQUIRE(std::filesystem::exists(repo_root / sfx_path));
+        }
     }
 }

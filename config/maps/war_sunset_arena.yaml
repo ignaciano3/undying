@@ -1,0 +1,68 @@
+id: war_sunset_arena
+display_name: Sunset Plaza
+theme_dir: media/backgrounds/War3
+music_playlist: default
+width: 5760.0
+road_y_min: 912.0
+road_y_max: 1055.0
+circular_wrap: false
+layers:
+  - bright: media/backgrounds/War3/Bright/sky_sun.png
+    pale: media/backgrounds/War3/Pale/sky_sun.png
+    scroll_factor: 0.02
+    foreground: false
+  - bright: media/backgrounds/War3/Bright/houses3.png
+    pale: media/backgrounds/War3/Pale/houses3.png
+    scroll_factor: 0.12
+    foreground: false
+  - bright: media/backgrounds/War3/Bright/houses2.png
+    pale: media/backgrounds/War3/Pale/houses2.png
+    scroll_factor: 0.30
+    foreground: false
+  - bright: media/backgrounds/War3/Bright/house_fountain.png
+    pale: media/backgrounds/War3/Pale/house_fountain.png
+    scroll_factor: 0.54
+    foreground: false
+  - bright: media/backgrounds/War3/Bright/trees.png
+    pale: media/backgrounds/War3/Pale/trees.png
+    scroll_factor: 0.72
+    foreground: false
+  - bright: media/backgrounds/War3/Bright/fence.png
+    pale: media/backgrounds/War3/Pale/fence.png
+    scroll_factor: 0.88
+    foreground: false
+  - bright: media/backgrounds/War3/Bright/road.png
+    pale: media/backgrounds/War3/Pale/road.png
+    scroll_factor: 1.00
+    foreground: false
+obstacles:
+  - kind: bricks1
+    x: 860.0
+    y: 990.0
+    half_w: 76.0
+    half_d: 24.0
+    blocks_bullets: false
+  - kind: bricks2
+    x: 1820.0
+    y: 950.0
+    half_w: 72.0
+    half_d: 22.0
+    blocks_bullets: false
+  - kind: bricks3
+    x: 2880.0
+    y: 1012.0
+    half_w: 108.0
+    half_d: 26.0
+    blocks_bullets: false
+  - kind: bricks1
+    x: 3940.0
+    y: 955.0
+    half_w: 76.0
+    half_d: 24.0
+    blocks_bullets: false
+  - kind: bricks2
+    x: 4920.0
+    y: 1000.0
+    half_w: 72.0
+    half_d: 22.0
+    blocks_bullets: false

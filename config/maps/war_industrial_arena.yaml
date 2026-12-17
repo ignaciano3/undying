@@ -1,0 +1,68 @@
+id: war_industrial_arena
+display_name: Ashen Industrial
+theme_dir: media/backgrounds/War2
+music_playlist: default
+width: 5760.0
+road_y_min: 905.0
+road_y_max: 1055.0
+circular_wrap: false
+layers:
+  - bright: media/backgrounds/War2/Bright/sky.png
+    pale: media/backgrounds/War2/Pale/sky.png
+    scroll_factor: 0.00
+    foreground: false
+  - bright: media/backgrounds/War2/Bright/houses4.png
+    pale: media/backgrounds/War2/Pale/houses4.png
+    scroll_factor: 0.12
+    foreground: false
+  - bright: media/backgrounds/War2/Bright/houses3.png
+    pale: media/backgrounds/War2/Pale/houses3.png
+    scroll_factor: 0.28
+    foreground: false
+  - bright: media/backgrounds/War2/Bright/houses2.png
+    pale: media/backgrounds/War2/Pale/houses2.png
+    scroll_factor: 0.50
+    foreground: false
+  - bright: media/backgrounds/War2/Bright/houses1.png
+    pale: media/backgrounds/War2/Pale/houses1.png
+    scroll_factor: 0.72
+    foreground: false
+  - bright: media/backgrounds/War2/Bright/wall.png
+    pale: media/backgrounds/War2/Pale/wall.png
+    scroll_factor: 0.88
+    foreground: false
+  - bright: media/backgrounds/War2/Bright/road.png
+    pale: media/backgrounds/War2/Pale/road.png
+    scroll_factor: 1.00
+    foreground: false
+obstacles:
+  - kind: cracks1
+    x: 940.0
+    y: 985.0
+    half_w: 112.0
+    half_d: 24.0
+    blocks_bullets: false
+  - kind: cracks2
+    x: 1960.0
+    y: 945.0
+    half_w: 120.0
+    half_d: 26.0
+    blocks_bullets: false
+  - kind: cracks1
+    x: 3040.0
+    y: 1010.0
+    half_w: 112.0
+    half_d: 24.0
+    blocks_bullets: false
+  - kind: cracks2
+    x: 4120.0
+    y: 960.0
+    half_w: 120.0
+    half_d: 26.0
+    blocks_bullets: false
+  - kind: cracks1
+    x: 5020.0
+    y: 995.0
+    half_w: 112.0
+    half_d: 24.0
+    blocks_bullets: false
