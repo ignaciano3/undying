@@ -82,6 +82,12 @@ Renderer25D::Renderer25D(SDL_Renderer* renderer, TextureCache& cache)
         cache_.load_trimmed("media/projectiles/airstrike_bomb.png", SDL_SCALEMODE_NEAREST);
     projectile_textures_[static_cast<std::size_t>(ProjectileVisualKind::VenomBall)] =
         cache_.load_trimmed("media/projectiles/venom_ball.png", SDL_SCALEMODE_NEAREST);
+
+    // Load hazard & campaign prop sprites (fallback to procedural shapes if any file is missing)
+    acid_puddle_tex_ = cache_.load_trimmed("media/hazards/acid_puddle.png", SDL_SCALEMODE_NEAREST);
+    smoke_puff_tex_ = cache_.load_trimmed("media/hazards/smoke_puff.png", SDL_SCALEMODE_NEAREST);
+    beacon_idle_tex_ = cache_.load_trimmed("media/props/extraction_beacon_idle.png", SDL_SCALEMODE_NEAREST);
+    beacon_active_tex_ = cache_.load_trimmed("media/props/extraction_beacon_active.png", SDL_SCALEMODE_NEAREST);
 }
 
 void Renderer25D::set_map(const MapDef& map, const GameplayConfig& gameplay) {
@@ -500,7 +506,21 @@ void Renderer25D::end_frame() {
     }
 
     // 2b. Ground acid puddles (drawn flat over road/craters, beneath shadows & actors)
-    if (const TextureEntry* ellipse = cache_.shadow_texture(); ellipse && ellipse->texture) {
+    if (acid_puddle_tex_ && acid_puddle_tex_->texture) {
+        SDL_SetTextureBlendMode(acid_puddle_tex_->texture, SDL_BLENDMODE_BLEND);
+        for (const auto& hz : hazards_) {
+            if (hz.is_smoke) continue;
+            const float ds = effective_scale(hz.world_pos.y);
+            const float w = hz.radius_x * 2.15f * ds;
+            const float h = hz.radius_y * 2.15f * ds;
+            const SDL_FRect dst = virtual_to_window(
+                (hz.world_pos.x - frame_camera_.x) - w * 0.5f, hz.world_pos.y - h * 0.5f, w, h, vp);
+            SDL_SetTextureAlphaMod(acid_puddle_tex_->texture,
+                                   static_cast<std::uint8_t>(std::clamp(hz.fade, 0.0f, 1.0f) * 240.0f));
+            SDL_RenderTexture(renderer_, acid_puddle_tex_->texture, nullptr, &dst);
+        }
+        SDL_SetTextureAlphaMod(acid_puddle_tex_->texture, 255);
+    } else if (const TextureEntry* ellipse = cache_.shadow_texture(); ellipse && ellipse->texture) {
         SDL_SetTextureBlendMode(ellipse->texture, SDL_BLENDMODE_BLEND);
         for (const auto& hz : hazards_) {
             if (hz.is_smoke) continue;
@@ -520,14 +540,29 @@ void Renderer25D::end_frame() {
     // 2c. Campaign extraction rescue beacons
     for (const auto& b : beacons_) {
         const float vx = b.world_x - frame_camera_.x;
+        const float ds = effective_scale(b.road_y);
+        const TextureEntry* btex = b.active ? beacon_active_tex_ : beacon_idle_tex_;
+        const float beam_bottom_y = (btex && btex->texture) ? (b.road_y - 78.0f * ds) : b.road_y;
+
         SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_ADD);
         const SDL_Color col = b.active ? SDL_Color{75, 255, 130, 95} : SDL_Color{255, 215, 90, 55};
         SDL_SetRenderDrawColor(renderer_, col.r, col.g, col.b, col.a);
-        const SDL_FRect beam = virtual_to_window(vx - 55.0f, 0.0f, 110.0f, b.road_y, vp);
+        const SDL_FRect beam = virtual_to_window(vx - 55.0f, 0.0f, 110.0f, beam_bottom_y, vp);
         SDL_RenderFillRect(renderer_, &beam);
-        const SDL_FRect core = virtual_to_window(vx - 18.0f, 0.0f, 36.0f, b.road_y, vp);
+        const SDL_FRect core = virtual_to_window(vx - 18.0f, 0.0f, 36.0f, beam_bottom_y, vp);
         SDL_SetRenderDrawColor(renderer_, col.r, col.g, col.b, static_cast<std::uint8_t>(col.a + 45));
         SDL_RenderFillRect(renderer_, &core);
+
+        if (btex && btex->texture && btex->width > 0 && btex->height > 0) {
+            draw_ground_shadow(Vec3{b.world_x, b.road_y, 0.0f}, 36.0f, 12.0f, vp);
+            const float draw_h = 118.0f * ds;
+            const float draw_w = draw_h * (static_cast<float>(btex->width) / static_cast<float>(btex->height));
+            const SDL_FRect dst = virtual_to_window(
+                vx - draw_w * btex->anchor_x,
+                b.road_y - draw_h + 6.0f * ds,
+                draw_w, draw_h, vp);
+            SDL_RenderTexture(renderer_, btex->texture, nullptr, &dst);
+        }
     }
 
     // 3. Build unified Y-sorted draw list for vertical obstacles, pickups, sprites, and projectiles
@@ -792,7 +827,31 @@ void Renderer25D::end_frame() {
     }
 
     // 6b. Billowing smoke grenade clouds (layered translucent puffs partially enveloping entities)
-    if (const TextureEntry* puff = cache_.shadow_texture(); puff && puff->texture) {
+    if (smoke_puff_tex_ && smoke_puff_tex_->texture) {
+        SDL_SetTextureBlendMode(smoke_puff_tex_->texture, SDL_BLENDMODE_BLEND);
+        for (const auto& hz : hazards_) {
+            if (!hz.is_smoke) continue;
+            const float ds = effective_scale(hz.world_pos.y);
+            const float fade = std::clamp(hz.fade, 0.0f, 1.0f);
+            const float offsets[][3] = {
+                {-0.46f, -40.0f, 0.78f}, {0.0f, -60.0f, 0.98f}, {0.46f, -36.0f, 0.80f},
+                {-0.20f, -18.0f, 0.88f}, {0.24f, -20.0f, 0.86f}
+            };
+            for (int i = 0; i < 5; ++i) {
+                const auto& o = offsets[i];
+                const float w = hz.radius_x * 1.15f * o[2] * ds;
+                const float h = w * (static_cast<float>(smoke_puff_tex_->height) /
+                                     static_cast<float>(std::max(1, smoke_puff_tex_->width)));
+                const float cx = (hz.world_pos.x - frame_camera_.x) + hz.radius_x * o[0] * ds;
+                const float cy = hz.world_pos.y + o[1] * ds;
+                const SDL_FRect dst = virtual_to_window(cx - w * 0.5f, cy - h * 0.5f, w, h, vp);
+                SDL_SetTextureAlphaMod(smoke_puff_tex_->texture, static_cast<std::uint8_t>(fade * 195.0f));
+                SDL_RenderTextureRotated(renderer_, smoke_puff_tex_->texture, nullptr, &dst, 0.0, nullptr,
+                                         (i % 2 == 1) ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE);
+            }
+        }
+        SDL_SetTextureAlphaMod(smoke_puff_tex_->texture, 255);
+    } else if (const TextureEntry* puff = cache_.shadow_texture(); puff && puff->texture) {
         SDL_SetTextureBlendMode(puff->texture, SDL_BLENDMODE_BLEND);
         for (const auto& hz : hazards_) {
             if (!hz.is_smoke) continue;

@@ -214,6 +214,10 @@ private:
     const TextureEntry* foreground_silhouette_tex_ = nullptr;
     std::array<const TextureEntry*, 4> pickup_textures_{};
     std::array<const TextureEntry*, 4> projectile_textures_{};
+    const TextureEntry* acid_puddle_tex_ = nullptr;
+    const TextureEntry* smoke_puff_tex_ = nullptr;
+    const TextureEntry* beacon_idle_tex_ = nullptr;
+    const TextureEntry* beacon_active_tex_ = nullptr;
 
     float mood_pale_blend_ = 0.0f;
     bool foreground_enabled_ = true;
