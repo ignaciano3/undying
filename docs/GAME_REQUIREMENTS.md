@@ -206,7 +206,7 @@ BUILD_UP  ──(intensity threshold / timer)──▶  PEAK (Horde & Specials)
 1. **Campaign / Escape (Seeded Chunk-Based Linear Mode)**
    - A match generates a **deterministic, seeded sequence** of modular YAML street chunks:
      `Start Safe Room` → `N Procedural Street / Chokepoint / Set-Piece Chunks` → `Extraction Finale`.
-   - Each chunk specifies its parallax theme (`War1`–`War4`, `background0`–`2`), mood (`Bright` / `Pale`), obstacle placements, loot anchors, Witch/Special ambush zones, and optional crescendo trigger.
+   - Each chunk specifies its parallax theme (`War1`–`War4`), mood (`Bright` / `Pale`), obstacle placements, loot anchors, Witch/Special ambush zones, and optional crescendo trigger.
    - **Victory Condition**: Survive the Extraction Finale timer and reach the extraction zone with at least one living soldier.
 2. **Clear the Zone (Bounded Arena)**
    - A multi-screen bounded street arena (2–3 screens wide) with barricaded ends where a fixed roster of infected is spawned.
@@ -254,7 +254,7 @@ BUILD_UP  ──(intensity threshold / timer)──▶  PEAK (Horde & Specials)
   - Off-screen edge indicators for downed teammates and startled Witches.
 
 ### 10.3 Audio (`SDL3_mixer`)
-- **Data-Driven Music Playlist System**: Music is **not** hardcoded to a single file. `config/audio.yaml` maps music tracks and playlists to contexts (**Main Menu**, **Map/Theme**, and **AI Director intensity states**: calm / combat / horde / extraction finale) with smooth cross-fades and volume ducking. The existing `media/bg-music.mp3` serves strictly as an initial example/placeholder track until more tracks are added to `media/music/`.
+- **Data-Driven Music Playlist System**: Music is **not** hardcoded to a single file. `config/audio.yaml` maps music tracks and playlists to contexts (**Main Menu**, **Map/Theme**, and **AI Director intensity states**: calm / combat / horde / extraction finale) with smooth cross-fades and volume ducking. `media/music/bg-music.mp3` serves strictly as an initial example/placeholder track until more tracks are added to `media/music/`.
 - **Sound Effects**: Distinct SFX mapped via `config/audio.yaml` for IDF/P90/Scout/Pistol shots, reload, empty click, melee shove, grenade pin/bounce/explosion, smoke hiss, airstrike whistle, Witch scream, Jumper leap, Venom spray/acid, hit/hurt/downed cues, pickup/revive cues.
 - **Audio Saturation Protection**: Strict voice-limiting and per-event-type cooldown throttling (e.g., max simultaneous gunshot/explosion channels + distance attenuation from camera center) so massive hordes never clip or overwhelm audio output.
 
@@ -323,8 +323,8 @@ Automated tests must run headlessly via `ctest` / `undying_tests` with zero SDL 
 ### Already Present in `media/`
 - **Soldiers (`media/characters/{IDF,P90,Scout}/`)**: `Idle`, `Walk`, `Run`, `Attack` (melee), `Shot_1`, `Shot_2`, `Recharge`, `Hurt`, `Dead`, plus `Grenade` (all 3), `Explosion` (`IDF`), `Smoke` (`Scout`).
 - **Infected (`media/characters/{Zombie,Jumper,Witch,Spear,Venom}/`)**: Full animation sets including `Bite`/`Eating`, `Jump`, `Protect`, `Run+attack`, `Fall`, `Attack_1a`/`Attack_2`/`Attack_3`.
-- **Parallax Environments & Obstacles (`media/backgrounds/War1–4/{Bright,Pale}/` & `media/background0–2/`)**: Skies, sun/moon, multi-depth ruins/houses, walls, fences, trees, roads, **craters (`crater1–3.png`)**, **cracks (`cracks1–2.png`)**, **rubble (`bricks1–3.png`)**, and **wreckage (`wheels*.png`)**.
-- **Music (Example Placeholder)**: `media/bg-music.mp3` (placeholder track; future tracks drop into `media/music/` and register via `config/audio.yaml`).
+- **Parallax Environments & Obstacles (`media/backgrounds/War1–4/{Bright,Pale}/`)**: Skies, sun/moon, multi-depth ruins/houses, walls, fences, trees, roads, **craters (`crater1–3.png`)**, **cracks (`cracks1–2.png`)**, **rubble (`bricks1–3.png`)**, and **wreckage (`wheels*.png`)**.
+- **Music (Example Placeholder)**: `media/music/bg-music.mp3` (placeholder track; future tracks drop into `media/music/` and register via `config/audio.yaml`).
 
 ### Assets Still Needed (Planned)
 - **Music Expansion**: Additional menu, ambient street, horde combat, and extraction finale tracks under `media/music/`.

@@ -8,15 +8,15 @@ default_sfx_cooldown_sec: 0.05
 # bg-music.mp3 is an initial example/placeholder track.
 playlists:
   menu:
-    - media/bg-music.mp3
+    - media/music/bg-music.mp3
   default:
-    - media/bg-music.mp3
+    - media/music/bg-music.mp3
   combat_calm:
-    - media/bg-music.mp3
+    - media/music/bg-music.mp3
   combat_horde:
-    - media/bg-music.mp3
+    - media/music/bg-music.mp3
   extraction_finale:
-    - media/bg-music.mp3
+    - media/music/bg-music.mp3
 
 # Procedural placeholder WAV SFX pack (drop in custom WAV/OGG/MP3 files anytime!)
 sfx:
