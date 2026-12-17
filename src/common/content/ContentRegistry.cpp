@@ -310,7 +310,9 @@ void ContentRegistry::load_maps(const std::filesystem::path& dir) {
         m.id = read_required_string(root, "id", file);
         m.display_name = read_or<std::string>(root, "display_name", m.id);
         m.theme_dir = read_or<std::string>(root, "theme_dir", "");
-        m.music_playlist_id = read_or<std::string>(root, "music_playlist", "default");
+        const std::string legacy_playlist = read_or<std::string>(root, "music_playlist", "default");
+        m.music_calm_playlist_id = read_or<std::string>(root, "music_calm_playlist", legacy_playlist);
+        m.music_horde_playlist_id = read_or<std::string>(root, "music_horde_playlist", "combat_horde");
         m.width = read_or<float>(root, "width", m.width);
         m.road_y_min = read_or<float>(root, "road_y_min", m.road_y_min);
         m.road_y_max = read_or<float>(root, "road_y_max", m.road_y_max);
@@ -369,6 +371,16 @@ void ContentRegistry::validate_references() const {
     for (const auto& m : maps_) {
         if (largest_walkable_gap(m.width, m.road_y_min, m.road_y_max, m.obstacles) < 50.0f) {
             throw std::runtime_error("Map '" + m.id + "' blocks the road");
+        }
+        if (!audio_config_.playlists.empty()) {
+            if (!audio_config_.playlists.contains(m.music_calm_playlist_id)) {
+                throw std::runtime_error("Map '" + m.id + "' references unknown music_calm_playlist '" +
+                                         m.music_calm_playlist_id + "'");
+            }
+            if (!audio_config_.playlists.contains(m.music_horde_playlist_id)) {
+                throw std::runtime_error("Map '" + m.id + "' references unknown music_horde_playlist '" +
+                                         m.music_horde_playlist_id + "'");
+            }
         }
     }
     for (const auto& c : chunks_) {

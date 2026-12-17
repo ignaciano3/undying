@@ -5,22 +5,29 @@ max_simultaneous_sfx: 16
 default_sfx_cooldown_sec: 0.05
 
 # Add more tracks to media/music/ and list them under any playlist context.
-# Music files are named by the map/menu they belong to.
+# Each map has a calm playlist (its map song) and a horde playlist
+# (currently pointing to combat_horde.mp3 until custom per-map horde tracks are added to media/music/).
 playlists:
   menu:
     - media/music/menu.mp3
   default:
     - media/music/default_music.mp3
-  map_night:
+  map_night_calm:
     - media/music/war_night_arena.mp3
-  map_industrial:
+  map_night_horde:
+    - media/music/combat_horde.mp3
+  map_industrial_calm:
     - media/music/war_industrial_arena.mp3
-  map_street:
+  map_industrial_horde:
+    - media/music/combat_horde.mp3
+  map_street_calm:
     - media/music/war_street_arena.mp3
-  map_sunset:
+  map_street_horde:
+    - media/music/combat_horde.mp3
+  map_sunset_calm:
     - media/music/war_sunset_arena.mp3
-  combat_calm:
-    - media/music/combat_calm.mp3
+  map_sunset_horde:
+    - media/music/combat_horde.mp3
   combat_horde:
     - media/music/combat_horde.mp3
   extraction_finale:

@@ -39,6 +39,8 @@ TEST_CASE("CampaignGenerator deterministically stitches seeded chunks with safe 
     REQUIRE(c1.spans.size() == 5); // safe_room_start + 3 middle + extraction_finale
     REQUIRE(c1.spans.front().role == "safe_room_start");
     REQUIRE(c1.spans.back().role == "extraction_finale");
+    REQUIRE(c1.stitched_map.music_calm_playlist_id == base->music_calm_playlist_id);
+    REQUIRE(c1.stitched_map.music_horde_playlist_id == base->music_horde_playlist_id);
     REQUIRE(c1.stitched_map.width == Catch::Approx(c2.stitched_map.width));
     REQUIRE(c1.extraction_trigger_x == Catch::Approx(c2.extraction_trigger_x));
     REQUIRE(c1.loot_anchors.size() == c2.loot_anchors.size());

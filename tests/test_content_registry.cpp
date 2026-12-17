@@ -4,6 +4,7 @@
 #include "content/ContentRegistry.hpp"
 
 #include <filesystem>
+#include <unordered_set>
 
 using namespace undying;
 
@@ -71,8 +72,27 @@ TEST_CASE("ContentRegistry loads all modular YAML manifests deterministically", 
         }
 
         REQUIRE(reg_a.chunks().size() >= 3);
-        REQUIRE(reg_a.audio_config().playlists.contains("menu"));
-        for (const auto& [_, pl] : reg_a.audio_config().playlists) {
+        const auto& playlists = reg_a.audio_config().playlists;
+        REQUIRE(playlists.contains("menu"));
+        REQUIRE_FALSE(playlists.contains("combat_calm"));
+        REQUIRE_FALSE(std::filesystem::exists(repo_root / "media/music/combat_calm.mp3"));
+
+        std::unordered_set<std::string> calm_ids;
+        std::unordered_set<std::string> horde_ids;
+        for (const auto& m : reg_a.maps()) {
+            REQUIRE_FALSE(m.music_calm_playlist_id.empty());
+            REQUIRE_FALSE(m.music_horde_playlist_id.empty());
+            REQUIRE(m.music_calm_playlist_id != m.music_horde_playlist_id);
+            REQUIRE(playlists.contains(m.music_calm_playlist_id));
+            REQUIRE(playlists.contains(m.music_horde_playlist_id));
+            REQUIRE(playlists.at(m.music_calm_playlist_id).tracks.front() == ("media/music/" + m.id + ".mp3"));
+            calm_ids.insert(m.music_calm_playlist_id);
+            horde_ids.insert(m.music_horde_playlist_id);
+        }
+        REQUIRE(calm_ids.size() == reg_a.maps().size());
+        REQUIRE(horde_ids.size() == reg_a.maps().size());
+
+        for (const auto& [_, pl] : playlists) {
             REQUIRE_FALSE(pl.tracks.empty());
             for (const auto& track : pl.tracks) {
                 REQUIRE(std::filesystem::exists(repo_root / track));

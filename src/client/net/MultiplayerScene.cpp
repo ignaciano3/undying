@@ -144,7 +144,7 @@ void MultiplayerScene::enter_match(const net::LobbyStateMsg& lobby) {
             }
             obstacles_.push_back(vo);
         }
-        audio_.play_playlist(active_map_.music_playlist_id);
+        audio_.play_playlist(active_map_.music_calm_playlist_id);
     }
 }
 
@@ -434,10 +434,18 @@ void MultiplayerScene::update(float dt) {
             const float cur_pale = renderer_.mood_pale_blend();
             renderer_.set_mood_pale_blend(cur_pale + (target_pale - cur_pale) * std::min(1.0f, clamped_dt * 1.2f));
         }
+        const std::string_view calm_playlist =
+            (has_active_map_ && !active_map_.music_calm_playlist_id.empty())
+                ? std::string_view(active_map_.music_calm_playlist_id)
+                : std::string_view("default");
+        const std::string_view horde_playlist =
+            (has_active_map_ && !active_map_.music_horde_playlist_id.empty())
+                ? std::string_view(active_map_.music_horde_playlist_id)
+                : std::string_view("combat_horde");
         const std::string_view desired_playlist =
             snap->extraction_active
-                ? "extraction_finale"
-                : (snap->director_phase == net::DirectorPhase::Peak ? "combat_horde" : "combat_calm");
+                ? std::string_view("extraction_finale")
+                : (snap->director_phase == net::DirectorPhase::Peak ? horde_playlist : calm_playlist);
         if (audio_.active_playlist() != desired_playlist) {
             audio_.play_playlist(desired_playlist);
         }

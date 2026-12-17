@@ -1,7 +1,8 @@
 id: war_industrial_arena
 display_name: Ashen Industrial
 theme_dir: media/backgrounds/War2
-music_playlist: map_industrial
+music_calm_playlist: map_industrial_calm
+music_horde_playlist: map_industrial_horde
 width: 5760.0
 road_y_min: 760.0
 road_y_max: 1060.0

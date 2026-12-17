@@ -112,7 +112,8 @@ struct MapDef {
     std::string id;
     std::string display_name;
     std::string theme_dir;
-    std::string music_playlist_id;
+    std::string music_calm_playlist_id;
+    std::string music_horde_playlist_id;
     float width = 2880.0f;
     float road_y_min = 410.0f;
     float road_y_max = 575.0f;

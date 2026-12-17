@@ -64,7 +64,7 @@ void SandboxScene::load_map(std::size_t map_index) {
         obstacles_.push_back(obs);
     }
 
-    audio_.play_playlist(active_map_->music_playlist_id);
+    audio_.play_playlist(active_map_->music_calm_playlist_id);
 
     // Ensure player & enemies are never trapped inside obstacles after switching maps
     if (player_.pos.x > 1.0f) {

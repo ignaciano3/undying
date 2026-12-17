@@ -1,7 +1,8 @@
 id: war_night_arena
 display_name: Moonlit Ruins
 theme_dir: media/backgrounds/War4
-music_playlist: map_night
+music_calm_playlist: map_night_calm
+music_horde_playlist: map_night_horde
 width: 5760.0
 road_y_min: 760.0
 road_y_max: 1060.0
