@@ -101,5 +101,10 @@ if(PROJECT_IS_TOP_LEVEL)
     # Only package the 'runtime' component so vendored third-party install
     # rules (such as ENet's static library and headers) are excluded.
     set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};${PROJECT_NAME};runtime;/")
+    if(WIN32)
+        set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION ".")
+        set(CMAKE_INSTALL_SYSTEM_RUNTIME_COMPONENT runtime)
+        include(InstallRequiredSystemLibraries)
+    endif()
     include(CPack)
 endif()

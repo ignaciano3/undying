@@ -19,6 +19,7 @@ jobs:
   build:
     name: Build (${{ matrix.os_label }})
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -37,7 +38,7 @@ jobs:
             runner: macos-latest
             generator: ZIP
             ext: zip
-            cmake_extra: ""
+            cmake_extra: "-G Ninja"
 
     steps:
       - name: Checkout repository
@@ -59,6 +60,10 @@ jobs:
             libdbus-1-dev libibus-1.0-dev libudev-dev \
             libwayland-dev libdecor-0-dev liburing-dev libusb-1.0-0-dev
 
+      - name: Ensure Ninja is installed on macOS
+        if: runner.os == 'macOS'
+        run: command -v ninja >/dev/null 2>&1 || brew install ninja
+
       - name: Determine version label
         shell: bash
         run: |
@@ -79,7 +84,9 @@ jobs:
 
       - name: Build
         shell: bash
-        run: cmake --build build --config Release --parallel
+        run: |
+          JOBS="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
+          cmake --build build --config Release --parallel "${JOBS}"
 
       - name: Run tests
         shell: bash
