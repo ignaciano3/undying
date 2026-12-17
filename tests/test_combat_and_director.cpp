@@ -299,12 +299,12 @@ TEST_CASE("Special infected counterplay: Spear frontal guard, Smoke stun, Acid p
         REQUIRE(idf_dealt > 0.0f);
         REQUIRE(idf_dealt < 12.0f);
 
-        // Scout shoots frontal guard -> pierces guard for full ~75 damage!
+        // Scout shoots frontal guard -> pierces guard for full 50 damage (scout_rifle balance)!
         room.submit_input(2, {1, 0.0f, 0.0f, InputFlags::kShoot, 0.0f});
         room.tick(1.0f / 60.0f);
         const float hp_after_scout = find_entity(room.build_snapshot_for(2), spear_id)->health;
         const float scout_dealt = hp_after_idf - hp_after_scout;
-        REQUIRE(scout_dealt > 60.0f);
+        REQUIRE(scout_dealt > 45.0f);
     }
 
     SECTION("Smoke clouds stun infected and acid puddles damage soldiers") {
@@ -573,4 +573,38 @@ TEST_CASE("Server-validated Developer/QA cheats and guaranteed Witch encounters 
         }
         REQUIRE(room.build_snapshot_for(1).projectiles.empty());
     }
+}
+
+TEST_CASE("Normal 1p baseline roster parity and 4p Nightmare Sunset roster cap", "[server][difficulty]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+    const MapDef* street = registry.find_map("war_street_arena");
+    const MapDef* sunset = registry.find_map("war_sunset_arena");
+    REQUIRE(street != nullptr);
+    REQUIRE(sunset != nullptr);
+
+    auto count_enemies = [](const WorldSnapshotMsg& snap) {
+        int count = 0;
+        for (const auto& e : snap.entities) {
+            if (e.kind == NetEntityKind::Enemy) ++count;
+        }
+        return count;
+    };
+
+    MatchRoom normal(5500, GameMode::ClearTheZone, *street, 11, registry);
+    std::string err;
+    REQUIRE(normal.add_player(1, "Solo", "idf", err));
+    REQUIRE(normal.start_match(err));
+    REQUIRE(count_enemies(normal.build_snapshot_for(1)) == 36);
+
+    MatchRoom nightmare(5501, GameMode::ClearTheZone, *sunset, 12, registry, Difficulty::Nightmare);
+    for (std::uint32_t i = 0; i < 4; ++i) {
+        REQUIRE(nightmare.add_player(i + 1, "Squad", "idf", err));
+    }
+    REQUIRE(nightmare.start_match(err));
+    REQUIRE(count_enemies(nightmare.build_snapshot_for(1)) == 80);
+    for (int i = 0; i < 60; ++i) {
+        nightmare.tick(1.0f / 60.0f);
+    }
+    REQUIRE(nightmare.build_snapshot_for(1).entities.size() < 400);
 }
