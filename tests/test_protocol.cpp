@@ -104,6 +104,33 @@ TEST_CASE("Protocol encodes and decodes all control & lobby messages cleanly", "
         const auto pd = decode_pause_req(pb.data(), pb.size());
         REQUIRE(pd.has_value());
         REQUIRE(pd->paused);
+
+        const CreateMatchReq dcreq{GameMode::Campaign, "war_sunset_arena", 7, "idf", Difficulty::Nightmare};
+        const auto dcb = encode_create_match_req(dcreq);
+        const auto dcd = decode_create_match_req(dcb.data(), dcb.size());
+        REQUIRE(dcd.has_value());
+        REQUIRE(dcd->difficulty == Difficulty::Nightmare);
+
+        MatchSummary dsum{1003, GameMode::Survival, "war_sunset_arena", 3, 4, false, Difficulty::Hard};
+        MatchListMsg dlist;
+        dlist.matches.push_back(dsum);
+        const auto dlb = encode_match_list(dlist);
+        const auto dld = decode_match_list(dlb.data(), dlb.size());
+        REQUIRE(dld.has_value());
+        REQUIRE(dld->matches[0].difficulty == Difficulty::Hard);
+
+        LobbyStateMsg dlobby;
+        dlobby.match_id = 5;
+        dlobby.difficulty = Difficulty::Easy;
+        const auto lob = encode_lobby_state(dlobby);
+        const auto lod = decode_lobby_state(lob.data(), lob.size());
+        REQUIRE(lod.has_value());
+        REQUIRE(lod->difficulty == Difficulty::Easy);
+
+        REQUIRE(kProtocolVersion == 7);
+        auto bad_difficulty = dcb;
+        bad_difficulty.back() = 9; // difficulty is the final byte; 9 is out of range
+        REQUIRE_FALSE(decode_create_match_req(bad_difficulty.data(), bad_difficulty.size()).has_value());
     }
 }
 

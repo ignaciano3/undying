@@ -197,6 +197,7 @@ std::vector<std::uint8_t> encode_match_list(const MatchListMsg& msg) {
         w.write_u8(m.player_count);
         w.write_u8(m.max_players);
         w.write_bool(m.in_progress);
+        w.write_u8(static_cast<std::uint8_t>(m.difficulty));
     }
     return w.take();
 }
@@ -212,7 +213,8 @@ std::optional<MatchListMsg> decode_match_list(const std::uint8_t* data, std::siz
     for (std::uint16_t i = 0; i < count; ++i) {
         MatchSummary m;
         if (!r.read_u32(m.match_id) || !read_enum(r, m.mode, GameMode::Campaign) || !r.read_string(m.map_id, 128) ||
-            !r.read_u8(m.player_count) || !r.read_u8(m.max_players) || !r.read_bool(m.in_progress)) {
+            !r.read_u8(m.player_count) || !r.read_u8(m.max_players) || !r.read_bool(m.in_progress) ||
+            !read_enum(r, m.difficulty, Difficulty::Nightmare)) {
             return std::nullopt;
         }
         msg.matches.push_back(std::move(m));
@@ -227,6 +229,7 @@ std::vector<std::uint8_t> encode_create_match_req(const CreateMatchReq& msg) {
     w.write_string(msg.map_id);
     w.write_u32(msg.seed);
     w.write_string(msg.soldier_id);
+    w.write_u8(static_cast<std::uint8_t>(msg.difficulty));
     return w.take();
 }
 
@@ -234,7 +237,8 @@ std::optional<CreateMatchReq> decode_create_match_req(const std::uint8_t* data, 
     ByteReader r(data, size);
     CreateMatchReq msg;
     if (!consume_header(r, MsgType::CreateMatchReq) || !read_enum(r, msg.mode, GameMode::Campaign) ||
-        !r.read_string(msg.map_id, 128) || !r.read_u32(msg.seed) || !r.read_string(msg.soldier_id, 64)) {
+        !r.read_string(msg.map_id, 128) || !r.read_u32(msg.seed) || !r.read_string(msg.soldier_id, 64) ||
+        !read_enum(r, msg.difficulty, Difficulty::Nightmare)) {
         return std::nullopt;
     }
     return msg;
@@ -300,6 +304,7 @@ std::vector<std::uint8_t> encode_lobby_state(const LobbyStateMsg& msg) {
         w.write_bool(p.ready);
         w.write_bool(p.is_bot);
     }
+    w.write_u8(static_cast<std::uint8_t>(msg.difficulty));
     return w.take();
 }
 
@@ -320,6 +325,9 @@ std::optional<LobbyStateMsg> decode_lobby_state(const std::uint8_t* data, std::s
             return std::nullopt;
         }
         msg.players.push_back(std::move(p));
+    }
+    if (!read_enum(r, msg.difficulty, Difficulty::Nightmare)) {
+        return std::nullopt;
     }
     return msg;
 }

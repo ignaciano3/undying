@@ -11,7 +11,7 @@
 
 namespace undying::net {
 
-inline constexpr std::uint16_t kProtocolVersion = 6;
+inline constexpr std::uint16_t kProtocolVersion = 7;
 inline constexpr std::uint8_t kChannelReliable = 0;
 inline constexpr std::uint8_t kChannelUnreliable = 1;
 inline constexpr std::uint32_t kBotPlayerIdBase = 0x40000000u;
@@ -47,6 +47,23 @@ enum class GameMode : std::uint8_t {
     Survival = 1,
     Campaign = 2,
 };
+
+enum class Difficulty : std::uint8_t {
+    Easy = 0,
+    Normal = 1,
+    Hard = 2,
+    Nightmare = 3,
+};
+
+constexpr std::string_view difficulty_name(Difficulty difficulty) noexcept {
+    switch (difficulty) {
+        case Difficulty::Easy: return "Easy";
+        case Difficulty::Normal: return "Normal";
+        case Difficulty::Hard: return "Hard";
+        case Difficulty::Nightmare: return "Nightmare";
+    }
+    return "Normal";
+}
 
 constexpr std::string_view game_mode_name(GameMode mode) noexcept {
     switch (mode) {
@@ -212,6 +229,7 @@ struct MatchSummary {
     std::uint8_t player_count = 0;
     std::uint8_t max_players = 4;
     bool in_progress = false;
+    Difficulty difficulty = Difficulty::Normal;
 };
 
 struct MatchListMsg {
@@ -223,6 +241,7 @@ struct CreateMatchReq {
     std::string map_id;
     std::uint32_t seed = 0;
     std::string soldier_id;
+    Difficulty difficulty = Difficulty::Normal;
 };
 
 struct JoinMatchReq {
@@ -262,6 +281,7 @@ struct LobbyStateMsg {
     std::uint32_t host_player_id = 0;
     bool started = false;
     std::vector<LobbyPlayerInfo> players;
+    Difficulty difficulty = Difficulty::Normal;
 };
 
 struct ErrorMsg {
