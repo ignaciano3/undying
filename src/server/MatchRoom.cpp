@@ -230,6 +230,7 @@ bool MatchRoom::start_match(std::string& error_out) {
     extraction_active_ = false;
     extraction_timer_ = 0.0f;
     extraction_trigger_x_ = 0.0f;
+    ammo_resupply_timer_ = 0.0f;
     prev_director_phase_ = net::DirectorPhase::BuildUp;
 
     if (mode_ == net::GameMode::Campaign) {
@@ -245,6 +246,7 @@ bool MatchRoom::start_match(std::string& error_out) {
     director_ = std::make_unique<AIDirector>(mode_, seed_, registry_, difficulty_, active_map_.threat);
 
     spawn_initial_entities();
+    ammo_resupply_timer_ = ammo_resupply_interval_sec();
     return true;
 }
 
@@ -1268,6 +1270,57 @@ void MatchRoom::spawn_survival_supply_drop() {
     }
 }
 
+float MatchRoom::ammo_resupply_interval_sec() const noexcept {
+    int living_humans = 0;
+    for (const auto& a : actors_) {
+        if (a.kind == net::NetEntityKind::Soldier && a.alive && !a.is_bot) {
+            ++living_humans;
+        }
+    }
+    if (living_humans == 0) {
+        for (const auto& p : lobby_players_) {
+            if (!p.is_bot) {
+                ++living_humans;
+            }
+        }
+    }
+    const float base_interval =
+        std::max(1.0f, registry_.gameplay_config().ammo_resupply_interval_sec);
+    return base_interval / static_cast<float>(std::max(1, living_humans));
+}
+
+bool MatchRoom::spawn_ammo_resupply() {
+    if (pickups_.size() >= 12) return false;
+
+    const auto tel = collect_telemetry();
+    const float mid_y = (active_map_.road_y_min + active_map_.road_y_max) * 0.5f;
+    const float base_x = std::clamp(tel.squad_x + 260.0f, 180.0f, active_map_.width - 180.0f);
+    float drop_x = base_x;
+    float drop_y = mid_y - 22.0f;
+
+    // Avoid stacking crates on an uncollected pickup.
+    for (int attempt = 0; attempt < 6; ++attempt) {
+        const float x = std::clamp(base_x + static_cast<float>(attempt % 3) * 48.0f, 180.0f,
+                                   active_map_.width - 180.0f);
+        const float y = mid_y + ((attempt % 2) == 0 ? -22.0f : 22.0f);
+        bool occupied = false;
+        for (const auto& pk : pickups_) {
+            if (std::abs(pk.x - x) < 42.0f && std::abs(pk.y - y) < 26.0f) {
+                occupied = true;
+                break;
+            }
+        }
+        if (!occupied) {
+            drop_x = x;
+            drop_y = y;
+            break;
+        }
+    }
+
+    spawn_pickup(net::NetPickupKind::AmmoCrate, drop_x, drop_y);
+    return true;
+}
+
 void MatchRoom::update_campaign_extraction(float dt) {
     if (mode_ != net::GameMode::Campaign || match_over_) return;
 
@@ -1805,6 +1858,11 @@ void MatchRoom::tick(float dt) {
         }
     }
     std::erase_if(pending_pickups_, [this](const PendingPickup& pk) { return pk.spawn_at_sec <= elapsed_sec_; });
+
+    ammo_resupply_timer_ -= dt;
+    if (ammo_resupply_timer_ <= 0.0f) {
+        ammo_resupply_timer_ = spawn_ammo_resupply() ? ammo_resupply_interval_sec() : 5.0f;
+    }
 
     for (auto& a : actors_) {
         a.being_revived_this_tick = false;

@@ -143,7 +143,7 @@ All infected follow the same 2.5D ground-footprint rules and are tuned completel
 ## 6. Weapons, Throwables & Loot Economy
 
 ### 6.1 Classic L4D Resource Model
-- **Primary Ammo**: Finite reserve magazines. Running dry auto-switches (or prompts switch) to the infinite **Backup Sidearm**, creating meaningful tension and rewarding teamwork.
+- **Primary Ammo**: Finite reserve magazines. Running dry auto-switches (or prompts switch) to the infinite **Backup Sidearm**, creating meaningful tension and rewarding teamwork. A periodic **Ammo Resupply Crate** drops near the squad at an interval that scales linearly with living human players (base interval configured via `ammo_resupply_interval_sec`).
 - **Throwables & Charge-to-Throw**:
   - Holding the Throw key fills a visible charge bar; releasing throws along a 3D parabolic arc (`z > 0`).
   - Short tap = safe minimum distance (never explodes right at the thrower's feet); full hold = long distance.

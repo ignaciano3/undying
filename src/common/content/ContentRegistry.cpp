@@ -170,6 +170,8 @@ void ContentRegistry::load_gameplay_config(const std::filesystem::path& file) {
     gameplay_config_.shove_knockback = read_or<float>(root, "shove_knockback", gameplay_config_.shove_knockback);
     gameplay_config_.friendly_fire_grenade_multiplier =
         read_or<float>(root, "friendly_fire_grenade_multiplier", gameplay_config_.friendly_fire_grenade_multiplier);
+    gameplay_config_.ammo_resupply_interval_sec =
+        read_or<float>(root, "ammo_resupply_interval_sec", gameplay_config_.ammo_resupply_interval_sec);
     if (const auto diff = root["difficulty"]; diff && diff.IsMap()) {
         gameplay_config_.difficulties[0] = parse_difficulty_preset(diff["easy"]);
         gameplay_config_.difficulties[1] = parse_difficulty_preset(diff["normal"]);

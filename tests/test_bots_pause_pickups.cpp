@@ -5,6 +5,7 @@
 #include "content/ContentRegistry.hpp"
 
 #include <algorithm>
+#include <memory>
 #include <vector>
 
 using namespace undying;
@@ -374,13 +375,54 @@ TEST_CASE("Loot scales with difficulty and map while keeping an ammo crate", "[s
     const auto easy = pickup_kinds("war_street_arena", Difficulty::Easy, 1);
     const auto normal = pickup_kinds("war_street_arena", Difficulty::Normal, 1);
     const auto nightmare = pickup_kinds("war_sunset_arena", Difficulty::Nightmare, 1);
-    REQUIRE(easy.size() == 5);
-    REQUIRE(normal.size() == 5);
-    REQUIRE(nightmare.size() == 2);
+    // Includes 1 periodic ammo resupply over the 100s solo run on top of initial map pickups.
+    REQUIRE(easy.size() == 6);
+    REQUIRE(normal.size() == 6);
+    REQUIRE(nightmare.size() == 3);
     REQUIRE(std::count(nightmare.begin(), nightmare.end(), NetPickupKind::AmmoCrate) >= 1);
 
     REQUIRE(pickup_kinds("war_sunset_arena", Difficulty::Nightmare, 1) ==
             pickup_kinds("war_sunset_arena", Difficulty::Nightmare, 1));
+}
+
+TEST_CASE("Periodic ammo resupply scales with living human players and ignores bots",
+          "[server][pickups][ammo]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+    const MapDef* map = registry.find_map("war_street_arena");
+    REQUIRE(map != nullptr);
+
+    auto make_room = [&](std::uint32_t id, int humans, int bots) {
+        auto room = std::make_unique<MatchRoom>(id, GameMode::ClearTheZone, *map, id, registry,
+                                                Difficulty::Normal);
+        std::string err;
+        for (int i = 0; i < humans; ++i) {
+            REQUIRE(room->add_player(static_cast<std::uint32_t>(i + 1), "Human", "idf", err));
+        }
+        for (int i = 0; i < bots; ++i) {
+            REQUIRE(room->add_bot(1, "scout", err));
+        }
+        REQUIRE(room->start_match(err));
+        return room;
+    };
+
+    auto solo = make_room(6100, 1, 0);
+    auto solo_with_bots = make_room(6101, 1, 3);
+    auto duo = make_room(6102, 2, 0);
+    auto squad = make_room(6103, 4, 0);
+
+    REQUIRE(solo->ammo_resupply_interval_sec() == Catch::Approx(60.0f));
+    REQUIRE(solo_with_bots->ammo_resupply_interval_sec() == Catch::Approx(60.0f));
+    REQUIRE(duo->ammo_resupply_interval_sec() == Catch::Approx(30.0f));
+    REQUIRE(squad->ammo_resupply_interval_sec() == Catch::Approx(15.0f));
+
+    // Solo gets first periodic crate at ~60s after initial map pickups have spawned.
+    for (int i = 0; i < 599; ++i) solo->tick(0.1f);
+    const std::size_t before_resupply = solo->build_snapshot_for(1).pickups.size();
+    for (int i = 0; i < 2; ++i) solo->tick(0.1f);
+    const auto after_resupply = solo->build_snapshot_for(1);
+    REQUIRE(after_resupply.pickups.size() == before_resupply + 1);
+    REQUIRE(after_resupply.pickups.back().kind == NetPickupKind::AmmoCrate);
 }
 
 TEST_CASE("Enemies spread across depth lanes and Specials flank or leap diagonally from off-lane",

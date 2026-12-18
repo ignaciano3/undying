@@ -15,6 +15,10 @@ shove_damage: 25.0
 shove_knockback: 260.0
 friendly_fire_grenade_multiplier: 0.5
 
+# Periodic ammo resupply crate interval per living human player
+# (2 humans -> every 30s, 4 humans -> every 15s; bots do not count)
+ammo_resupply_interval_sec: 60.0
+
 # Difficulty presets (easy / normal / hard / nightmare)
 difficulty:
   easy:

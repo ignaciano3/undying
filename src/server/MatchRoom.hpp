@@ -84,6 +84,7 @@ public:
                            float dps);
     std::uint32_t spawn_pickup(net::NetPickupKind kind, float x, float y);
     float extraction_trigger_x() const noexcept { return extraction_trigger_x_; }
+    float ammo_resupply_interval_sec() const noexcept;
 
 private:
     struct PendingInput {
@@ -121,6 +122,7 @@ private:
     void handle_soldier_heal_self(SimActor& soldier);
     void handle_soldier_interact(SimActor& soldier, float dt);
     void spawn_survival_supply_drop();
+    bool spawn_ammo_resupply();
     void update_campaign_extraction(float dt);
 
     void apply_soldier_motion(SimActor& actor, float mx, float my, bool sprinting, float dt, float depth_ratio);
@@ -170,6 +172,7 @@ private:
     float extraction_trigger_x_ = 0.0f;
     bool extraction_active_ = false;
     float extraction_timer_ = 0.0f;
+    float ammo_resupply_timer_ = 0.0f;
     net::DirectorPhase prev_director_phase_ = net::DirectorPhase::BuildUp;
 
     std::vector<net::LobbyPlayerInfo> lobby_players_;
