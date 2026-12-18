@@ -413,7 +413,8 @@ TEST_CASE("Special infected counterplay: Spear frontal guard, Smoke stun, Acid p
             room.tick(1.0f / 60.0f);
             REQUIRE(find_entity(room.build_snapshot_for(1), zid)->pos.z == Catch::Approx(0.0f));
         }
-        const auto* z_after = find_entity(room.build_snapshot_for(1), zid);
+        const auto snap_after = room.build_snapshot_for(1);
+        const auto* z_after = find_entity(snap_after, zid);
         REQUIRE(z_after->health < z_hp0);
         REQUIRE(z_after->pos.x > z_x0 + 70.0f);
     }

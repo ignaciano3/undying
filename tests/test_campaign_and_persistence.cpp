@@ -100,13 +100,15 @@ TEST_CASE("Pickups, Medkits, Pain Pills temp HP, and Campaign Extraction Victory
 
     room.submit_input(1, {2, 0.0f, 0.0f, InputFlags::kHealSelf, 0.0f});
     room.tick(1.0f / 60.0f);
-    const auto* after_pills = find_player(room.build_snapshot_for(1), 1);
+    const auto snap_pills = room.build_snapshot_for(1);
+    const auto* after_pills = find_player(snap_pills, 1);
     REQUIRE(after_pills->consumable == NetConsumableKind::None);
     REQUIRE(after_pills->temp_health > 45.0f);
 
     // 20 damage is fully absorbed by temp_health without lowering real health (50.0)
     room.damage_player_for_test(1, 20.0f);
-    const auto* after_hit = find_player(room.build_snapshot_for(1), 1);
+    const auto snap_hit = room.build_snapshot_for(1);
+    const auto* after_hit = find_player(snap_hit, 1);
     REQUIRE(after_hit->health == Catch::Approx(50.0f));
     REQUIRE(after_hit->temp_health < 35.0f);
 

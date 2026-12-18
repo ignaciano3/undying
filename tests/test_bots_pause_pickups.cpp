@@ -509,7 +509,8 @@ TEST_CASE("Enemies spread across depth lanes and Specials flank or leap diagonal
             room.submit_input(1, {seq++, 0.0f, 0.0f, flags, 0.0f});
             room.tick(1.0f / 60.0f);
             if (flags == InputFlags::kShove) {
-                const auto* j_post = find_entity(room.build_snapshot_for(1), jid);
+                const auto post_snap = room.build_snapshot_for(1);
+                const auto* j_post = find_entity(post_snap, jid);
                 if (j_post && j_post->anim_state != NetAnimState::Jump && j_post->vel_x > 0.0f) {
                     interrupted = true;
                 }
@@ -517,7 +518,8 @@ TEST_CASE("Enemies spread across depth lanes and Specials flank or leap diagonal
         }
         REQUIRE(shoved);
         REQUIRE(interrupted);
-        const auto* p1 = find_player(room.build_snapshot_for(1), 1);
+        const auto snap_end = room.build_snapshot_for(1);
+        const auto* p1 = find_player(snap_end, 1);
         REQUIRE(p1 != nullptr);
         REQUIRE(p1->health == Catch::Approx(hp_before));
         REQUIRE_FALSE(p1->pinned);
@@ -542,7 +544,8 @@ TEST_CASE("Enemies spread across depth lanes and Specials flank or leap diagonal
         bool saw_high_air = false;
         for (int i = 15; i < 240; ++i) {
             room.tick(1.0f / 60.0f);
-            const auto* j = find_entity(room.build_snapshot_for(1), jid);
+            const auto snap = room.build_snapshot_for(1);
+            const auto* j = find_entity(snap, jid);
             if (j && j->pos.z > 40.0f) {
                 saw_high_air = true;
             }
@@ -565,7 +568,8 @@ TEST_CASE("Enemies spread across depth lanes and Specials flank or leap diagonal
         bool saw_high_air = false;
         for (int i = 0; i < 240; ++i) {
             room.tick(1.0f / 60.0f);
-            const auto* j = find_entity(room.build_snapshot_for(1), jid);
+            const auto snap = room.build_snapshot_for(1);
+            const auto* j = find_entity(snap, jid);
             if (j && j->pos.z > 40.0f) {
                 saw_high_air = true;
             }
@@ -595,7 +599,8 @@ TEST_CASE("Enemies spread across depth lanes and Specials flank or leap diagonal
                 if (hz.kind == NetHazardKind::AcidPuddle) saw_spit_or_puddle = true;
             }
         }
-        const auto* v = find_entity(room.build_snapshot_for(1), vid);
+        const auto snap_v = room.build_snapshot_for(1);
+        const auto* v = find_entity(snap_v, vid);
         REQUIRE(v != nullptr);
         REQUIRE(std::abs(v->pos.y - 980.0f) >= 25.0f);
         REQUIRE(saw_spit_or_puddle);
@@ -633,7 +638,8 @@ TEST_CASE("AI soldiers revive downed teammates and rescue pinned allies", "[serv
             room.tick(1.0f / 60.0f);
         }
 
-        const auto* p1 = find_player(room.build_snapshot_for(1), 1);
+        const auto snap_revive = room.build_snapshot_for(1);
+        const auto* p1 = find_player(snap_revive, 1);
         REQUIRE(p1 != nullptr);
         REQUIRE(p1->alive);
         REQUIRE_FALSE(p1->downed);
@@ -746,7 +752,8 @@ TEST_CASE("AI soldiers use grenades and airstrikes on clusters while respecting 
         for (int i = 0; i < 90; ++i) {
             room.tick(1.0f / 60.0f);
         }
-        const auto* bot = find_player(room.build_snapshot_for(1), bot_id);
+        const auto snap_bot = room.build_snapshot_for(1);
+        const auto* bot = find_player(snap_bot, bot_id);
         REQUIRE(bot != nullptr);
         REQUIRE(bot->frag_grenades == 2);
     }
