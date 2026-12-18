@@ -3,6 +3,7 @@
 
 #include "math/Projection25D.hpp"
 #include "math/Vec3.hpp"
+#include "world/MapSpatial.hpp"
 
 using namespace undying;
 
@@ -71,4 +72,27 @@ TEST_CASE("2.5D projection, depth scaling, and shadow height response", "[math][
     REQUIRE(DepthBand::shadow_height_scale(0.0f) == Catch::Approx(1.0f));
     REQUIRE(DepthBand::shadow_height_scale(150.0f) < 1.0f);
     REQUIRE(DepthBand::shadow_height_alpha(150.0f) < 1.0f);
+}
+
+TEST_CASE("MapSpatial shared helpers handle wrapping, obstacle collision, and prefer_up clear spawns",
+          "[math][world][spatial]") {
+    MapDef map;
+    map.width = 2000.0f;
+    map.road_y_min = 400.0f;
+    map.road_y_max = 600.0f;
+    map.circular_wrap = true;
+    map.obstacles.push_back({"barricade", 500.0f, 520.0f, 40.0f, 20.0f, true});
+
+    REQUIRE(map_delta_x(map, 100.0f, 1900.0f) == Catch::Approx(-200.0f));
+    map.circular_wrap = false;
+    REQUIRE(map_delta_x(map, 100.0f, 1900.0f) == Catch::Approx(1800.0f));
+
+    const FootprintBox blocked{Vec3{500.0f, 520.0f, 0.0f}, 20.0f, 12.0f, 96.0f};
+    REQUIRE(find_blocking_obstacle(map, blocked) != nullptr);
+    REQUIRE(collides_any_obstacle(map, blocked));
+
+    // Desired Y > road midpoint (500): prefer_up searches upward (smaller Y) first
+    const Vec3 clear_up = find_clear_spawn(map, Vec3{500.0f, 520.0f, 0.0f}, 20.0f, 12.0f, 96.0f);
+    REQUIRE_FALSE(collides_any_obstacle(map, FootprintBox{clear_up, 20.0f, 12.0f, 96.0f}));
+    REQUIRE(clear_up.y < 520.0f);
 }

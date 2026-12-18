@@ -1,23 +1,24 @@
 #include "sandbox/SandboxScene.hpp"
 
+#include "ui/LeaderboardUi.hpp"
+#include "world/MapSpatial.hpp"
+
 #include <imgui.h>
 
 #include <algorithm>
 #include <cmath>
-#include <filesystem>
 
 namespace undying::client {
 
 namespace {
 
 constexpr float kGravityZ = 980.0f;
-constexpr float kMaxThrowChargeSec = 1.15f;
 
 } // namespace
 
 SandboxScene::SandboxScene(const ContentRegistry& registry, TextureCache& textures, Renderer25D& renderer,
-                           AudioManager& audio)
-    : registry_(registry), textures_(textures), renderer_(renderer), audio_(audio) {}
+                           AudioManager& audio, AnimationCache& anims)
+    : registry_(registry), textures_(textures), renderer_(renderer), audio_(audio), anims_(anims) {}
 
 void SandboxScene::initialize() {
     if (!registry_.maps().empty()) {
@@ -27,16 +28,6 @@ void SandboxScene::initialize() {
         select_soldier(0);
     }
     spawn_demo_infected();
-}
-
-const SpriteAnimationSet* SandboxScene::get_anim_set(const std::string& sprite_dir) {
-    if (auto it = anim_sets_.find(sprite_dir); it != anim_sets_.end()) {
-        return &it->second;
-    }
-    SpriteAnimationSet set;
-    set.load_directory(textures_, sprite_dir);
-    auto [it, _] = anim_sets_.emplace(sprite_dir, std::move(set));
-    return &it->second;
 }
 
 void SandboxScene::load_map(std::size_t map_index) {
@@ -54,24 +45,13 @@ void SandboxScene::load_map(std::size_t map_index) {
     camera_.x = 0.0f;
     camera_.y = 0.0f;
 
-    obstacles_.clear();
-    for (const auto& obs_def : active_map_->obstacles) {
-        SandboxObstacle obs;
-        obs.def = obs_def;
-        obs.flat_on_ground = !obs_def.blocks_bullets;
-        if (!active_map_->theme_dir.empty()) {
-            const std::filesystem::path rel =
-                std::filesystem::path(active_map_->theme_dir) / "Bright" / (obs_def.kind + ".png");
-            obs.texture = textures_.load_trimmed(rel, SDL_SCALEMODE_NEAREST);
-        }
-        obstacles_.push_back(obs);
-    }
+    obstacles_ = load_map_obstacles(*active_map_, textures_);
 
     audio_.play_playlist(active_map_->music_calm_playlist_id);
 
     // Ensure player & enemies are never trapped inside obstacles after switching maps
     if (player_.pos.x > 1.0f) {
-        player_.pos = find_clear_spawn(player_.pos, player_.half_w, player_.half_d, player_.height);
+        player_.pos = find_clear_spawn(*active_map_, player_.pos, player_.half_w, player_.half_d, player_.height);
     }
     if (!enemies_.empty()) {
         spawn_demo_infected();
@@ -93,8 +73,10 @@ void SandboxScene::select_soldier(std::size_t soldier_index) {
     player_ = SandboxActor{};
     player_.def_id = active_soldier_->id;
     player_.is_player = true;
-    player_.pos = find_clear_spawn(keep_pos, active_soldier_->footprint_half_w, active_soldier_->footprint_half_d,
-                                   active_soldier_->height);
+    player_.pos = active_map_
+                      ? find_clear_spawn(*active_map_, keep_pos, active_soldier_->footprint_half_w,
+                                         active_soldier_->footprint_half_d, active_soldier_->height)
+                      : keep_pos;
     player_.half_w = active_soldier_->footprint_half_w;
     player_.half_d = active_soldier_->footprint_half_d;
     player_.height = active_soldier_->height;
@@ -112,7 +94,7 @@ void SandboxScene::select_soldier(std::size_t soldier_index) {
                                std::max(0.0f, active_map_->width - kVirtualWidth));
         camera_.y = camera_.desired_y_for(player_.pos.y);
     }
-    get_anim_set(active_soldier_->sprite_dir);
+    anims_.get(active_soldier_->sprite_dir);
 }
 
 void SandboxScene::spawn_demo_infected() {
@@ -130,7 +112,7 @@ void SandboxScene::spawn_demo_infected() {
     const std::size_t count = registry_.enemies().size();
     for (std::size_t i = 0; i < count * 3; ++i) {
         const auto& def = registry_.enemies()[i % count];
-        const auto* set = get_anim_set(def.sprite_dir);
+        const auto* set = anims_.get(def.sprite_dir);
         const auto* idle = set ? set->find_or_fallback("Idle") : nullptr;
 
         SandboxActor enemy;
@@ -141,7 +123,7 @@ void SandboxScene::spawn_demo_infected() {
             road_min + span_y * (static_cast<float>((i * 37) % 100) / 100.0f),
             0.0f
         };
-        enemy.pos = find_clear_spawn(desired, def.footprint_half_w, def.footprint_half_d, def.height);
+        enemy.pos = find_clear_spawn(*active_map_, desired, def.footprint_half_w, def.footprint_half_d, def.height);
         enemy.patrol_origin_x = enemy.pos.x;
         enemy.half_w = def.footprint_half_w;
         enemy.half_d = def.footprint_half_d;
@@ -157,53 +139,6 @@ void SandboxScene::spawn_demo_infected() {
     }
 }
 
-bool SandboxScene::collides_any_obstacle(const FootprintBox& box) const noexcept {
-    for (const auto& obs : obstacles_) {
-        const FootprintBox obs_box{
-            Vec3{obs.def.x, obs.def.y, 0.0f}, obs.def.half_w, obs.def.half_d, obs.flat_on_ground ? 12.0f : 72.0f};
-        if (box.collides_with(obs_box)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-Vec3 SandboxScene::find_clear_spawn(Vec3 desired, float half_w, float half_d, float height) const noexcept {
-    if (!active_map_) {
-        return desired;
-    }
-    const float min_x = 64.0f;
-    const float max_x = std::max(min_x, active_map_->width - 64.0f);
-    desired.x = std::clamp(desired.x, min_x, max_x);
-    desired.y = std::clamp(desired.y, active_map_->road_y_min, active_map_->road_y_max);
-
-    if (!collides_any_obstacle(FootprintBox{desired, half_w + 8.0f, half_d + 6.0f, height})) {
-        return desired;
-    }
-
-    // Search outward in alternating X/Y offsets until a clean obstacle-free spot is found
-    for (int step = 1; step <= 16; ++step) {
-        const float dx = static_cast<float>(step) * 32.0f;
-        const float dy = static_cast<float>(step) * 18.0f;
-        const Vec3 candidates[] = {
-            {desired.x, std::clamp(desired.y + dy, active_map_->road_y_min, active_map_->road_y_max), desired.z},
-            {desired.x, std::clamp(desired.y - dy, active_map_->road_y_min, active_map_->road_y_max), desired.z},
-            {std::clamp(desired.x - dx, min_x, max_x), desired.y, desired.z},
-            {std::clamp(desired.x + dx, min_x, max_x), desired.y, desired.z},
-            {std::clamp(desired.x - dx, min_x, max_x),
-             std::clamp(desired.y + dy, active_map_->road_y_min, active_map_->road_y_max), desired.z},
-            {std::clamp(desired.x + dx, min_x, max_x),
-             std::clamp(desired.y - dy, active_map_->road_y_min, active_map_->road_y_max), desired.z},
-        };
-        for (const Vec3& c : candidates) {
-            if (!collides_any_obstacle(FootprintBox{c, half_w + 8.0f, half_d + 6.0f, height})) {
-                return c;
-            }
-        }
-    }
-    return desired;
-}
-
 void SandboxScene::move_actor_with_collisions(SandboxActor& actor, float dx, float dy) {
     if (!active_map_) {
         return;
@@ -217,13 +152,13 @@ void SandboxScene::move_actor_with_collisions(SandboxActor& actor, float dx, flo
     } else {
         next_x.x = std::clamp(next_x.x, 48.0f, active_map_->width - 48.0f);
     }
-    if (!collides_any_obstacle(FootprintBox{next_x, actor.half_w, actor.half_d, actor.height})) {
+    if (!collides_any_obstacle(*active_map_, FootprintBox{next_x, actor.half_w, actor.half_d, actor.height})) {
         actor.pos.x = next_x.x;
     }
 
     Vec3 next_y = actor.pos;
     next_y.y = std::clamp(next_y.y + dy, active_map_->road_y_min, active_map_->road_y_max);
-    if (!collides_any_obstacle(FootprintBox{next_y, actor.half_w, actor.half_d, actor.height})) {
+    if (!collides_any_obstacle(*active_map_, FootprintBox{next_y, actor.half_w, actor.half_d, actor.height})) {
         actor.pos.y = next_y.y;
     }
 }
@@ -280,7 +215,7 @@ void SandboxScene::trigger_shoot() {
 
     const float dir = player_.facing_right ? 1.0f : -1.0f;
     const Vec3 muzzle{player_.pos.x + dir * 56.0f, player_.pos.y, 64.0f};
-    glows_.push_back({muzzle, 54.0f, SDL_Color{255, 215, 110, 235}, 0.07f, 0.07f});
+    vfx_.add_glow({muzzle, 54.0f, SDL_Color{255, 215, 110, 235}, 0.07f, 0.07f});
 
     // Collect depth-aligned targets in facing direction sorted by distance
     struct HitCandidate {
@@ -334,10 +269,10 @@ void SandboxScene::trigger_shoot() {
             cand.enemy->action_lock_timer = 0.25f;
         }
 
-        glows_.push_back({Vec3{cand.enemy->pos.x, cand.enemy->pos.y, cand.headshot ? 104.0f : 58.0f},
-                          cand.headshot ? 52.0f : 36.0f,
-                          cand.headshot ? SDL_Color{255, 235, 65, 255} : SDL_Color{255, 110, 80, 210},
-                          cand.headshot ? 0.16f : 0.09f, cand.headshot ? 0.16f : 0.09f});
+        vfx_.add_glow({Vec3{cand.enemy->pos.x, cand.enemy->pos.y, cand.headshot ? 104.0f : 58.0f},
+                       cand.headshot ? 52.0f : 36.0f,
+                       cand.headshot ? SDL_Color{255, 235, 65, 255} : SDL_Color{255, 110, 80, 210},
+                       cand.headshot ? 0.16f : 0.09f, cand.headshot ? 0.16f : 0.09f});
         audio_.play_sfx(cand.headshot ? "headshot" : "hit", cand.headshot ? 0.88f : 0.52f);
 
         if (!active_weapon_->pierces_targets) {
@@ -347,9 +282,9 @@ void SandboxScene::trigger_shoot() {
         dmg_mult *= active_weapon_->pierce_falloff;
     }
 
-    tracers_.push_back({muzzle, Vec3{end_x, player_.pos.y, 64.0f},
-                        active_weapon_->pierces_targets ? SDL_Color{150, 235, 255, 235} : SDL_Color{255, 230, 145, 220},
-                        0.07f});
+    vfx_.add_tracer({muzzle, Vec3{end_x, player_.pos.y, 64.0f},
+                     active_weapon_->pierces_targets ? SDL_Color{150, 235, 255, 235} : SDL_Color{255, 230, 145, 220},
+                     0.07f});
 }
 
 void SandboxScene::trigger_reload() {
@@ -456,8 +391,8 @@ void SandboxScene::trigger_grenade_or_airstrike(float charge_ratio) {
 void SandboxScene::detonate_projectile(const ArcProjectile& proj) {
     camera_.add_trauma(proj.is_airstrike ? 0.55f : 0.45f);
     audio_.play_sfx("explosion", 0.95f);
-    glows_.push_back({Vec3{proj.pos.x, proj.pos.y, 26.0f}, proj.blast_rx * 0.95f,
-                      SDL_Color{255, 165, 55, 255}, 0.28f, 0.28f});
+    vfx_.add_glow({Vec3{proj.pos.x, proj.pos.y, 26.0f}, proj.blast_rx * 0.95f,
+                   SDL_Color{255, 165, 55, 255}, 0.28f, 0.28f});
 
     for (auto& enemy : enemies_) {
         if (!enemy.alive) {
@@ -543,7 +478,7 @@ void SandboxScene::update(float dt) {
     }
 
     if (active_soldier_) {
-        if (const auto* set = get_anim_set(active_soldier_->sprite_dir)) {
+        if (const auto* set = anims_.get(active_soldier_->sprite_dir)) {
             player_.anim.update(clamped_dt, *set);
         }
     }
@@ -592,7 +527,7 @@ void SandboxScene::update(float dt) {
         }
 
         if (def) {
-            if (const auto* set = get_anim_set(def->sprite_dir)) {
+            if (const auto* set = anims_.get(def->sprite_dir)) {
                 enemy.anim.update(clamped_dt, *set);
             }
         }
@@ -611,23 +546,7 @@ void SandboxScene::update(float dt) {
         }
     }
 
-    // Decay VFX glows & tracers
-    for (auto it = glows_.begin(); it != glows_.end();) {
-        it->remaining -= clamped_dt;
-        if (it->remaining <= 0.0f) {
-            it = glows_.erase(it);
-        } else {
-            ++it;
-        }
-    }
-    for (auto it = tracers_.begin(); it != tracers_.end();) {
-        it->remaining -= clamped_dt;
-        if (it->remaining <= 0.0f) {
-            it = tracers_.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    vfx_.update(clamped_dt);
 
     camera_.follow(player_.pos.x, player_.pos.y, clamped_dt);
     camera_.update_shake(clamped_dt);
@@ -636,20 +555,11 @@ void SandboxScene::update(float dt) {
 void SandboxScene::render() {
     renderer_.begin_frame(camera_);
 
-    // Submit obstacles
-    for (const auto& obs : obstacles_) {
-        if (obs.texture) {
-            renderer_.submit_obstacle({obs.texture, Vec3{obs.def.x, obs.def.y, 0.0f},
-                                       obs.def.half_w, obs.def.half_d, obs.flat_on_ground});
-        }
-        renderer_.submit_debug_box({FootprintBox{Vec3{obs.def.x, obs.def.y, 0.0f}, obs.def.half_w, obs.def.half_d,
-                                                 obs.flat_on_ground ? 12.0f : 72.0f},
-                                    SDL_Color{255, 175, 50, 200}});
-    }
+    submit_map_obstacles(renderer_, obstacles_);
 
     // Submit player
     if (active_soldier_) {
-        if (const auto* set = get_anim_set(active_soldier_->sprite_dir)) {
+        if (const auto* set = anims_.get(active_soldier_->sprite_dir)) {
             if (const auto* clip = set->find_or_fallback(player_.anim.current_clip())) {
                 renderer_.submit_sprite({clip, player_.anim.current_frame(), player_.pos, player_.base_scale,
                                          player_.half_d, player_.facing_right, true, 32.0f, 10.0f, player_.hit_flash});
@@ -664,7 +574,7 @@ void SandboxScene::render() {
         if (!def) {
             continue;
         }
-        if (const auto* set = get_anim_set(def->sprite_dir)) {
+        if (const auto* set = anims_.get(def->sprite_dir)) {
             if (const auto* clip = set->find_or_fallback(enemy.anim.current_clip())) {
                 renderer_.submit_sprite({clip, enemy.anim.current_frame(), enemy.pos, enemy.base_scale,
                                          enemy.half_d, enemy.facing_right, enemy.alive, 30.0f, 9.5f, enemy.hit_flash});
@@ -684,16 +594,7 @@ void SandboxScene::render() {
                                      true, vk, proj.vel.x >= 0.0f, 0.0f});
     }
 
-    // Submit glows & tracers
-    for (const auto& g : glows_) {
-        const float ratio = std::clamp(g.remaining / std::max(0.001f, g.duration), 0.0f, 1.0f);
-        SDL_Color c = g.color;
-        c.a = static_cast<std::uint8_t>(static_cast<float>(g.color.a) * ratio);
-        renderer_.submit_glow({g.pos, g.radius * (1.25f - 0.25f * ratio), c});
-    }
-    for (const auto& tr : tracers_) {
-        renderer_.submit_tracer({tr.start, tr.end, tr.color, 3.0f});
-    }
+    vfx_.submit(renderer_);
 
     renderer_.end_frame();
 }
@@ -701,13 +602,7 @@ void SandboxScene::render() {
 void SandboxScene::render_imgui() {
     // Minimal throw-charge indicator when holding G
     if (charging_throw_) {
-        const ImVec2 center = ImGui::GetMainViewport()->GetCenter();
-        ImGui::SetNextWindowPos(ImVec2(center.x - 110.0f, center.y + 180.0f), ImGuiCond_Always);
-        ImGui::Begin("##ThrowCharge", nullptr,
-                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs);
-        ImGui::TextUnformatted("Grenade Throw Charge");
-        ImGui::ProgressBar(throw_charge_sec_ / kMaxThrowChargeSec, ImVec2(200.0f, 16.0f));
-        ImGui::End();
+        ui::draw_throw_charge_bar("##ThrowCharge", throw_charge_sec_, kMaxThrowChargeSec);
     }
 
     if (!show_inspector_) {

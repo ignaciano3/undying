@@ -4,8 +4,10 @@
 #include "content/ContentRegistry.hpp"
 #include "net/NetworkClient.hpp"
 #include "render/Renderer25D.hpp"
+#include "render/SceneVisuals.hpp"
 #include "render/SpriteSheet.hpp"
 #include "render/TextureCache.hpp"
+#include "ui/MatchHud.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -21,7 +23,7 @@ namespace undying::client {
 class MultiplayerScene {
 public:
     MultiplayerScene(const ContentRegistry& registry, TextureCache& textures, Renderer25D& renderer,
-                     AudioManager& audio, NetworkClient& net);
+                     AudioManager& audio, NetworkClient& net, AnimationCache& anims);
 
     void enter_match(const net::LobbyStateMsg& lobby);
     void handle_event(const SDL_Event& event);
@@ -30,12 +32,6 @@ public:
     void render_imgui(bool& wants_leave_match);
 
 private:
-    struct VisualObstacle {
-        ObstaclePlacement def{};
-        const TextureEntry* texture = nullptr;
-        bool flat_on_ground = true;
-    };
-
     struct VisualEntity {
         net::NetEntityState state{};
         Vec3 visual_pos{};
@@ -55,23 +51,6 @@ private:
         float age_sec = 0.0f;
     };
 
-    struct TimedVfx {
-        Vec3 pos{};
-        float radius = 64.0f;
-        SDL_Color color{255, 200, 90, 220};
-        float remaining = 0.1f;
-        float duration = 0.1f;
-    };
-
-    struct TimedTracer {
-        Vec3 start{};
-        Vec3 end{};
-        SDL_Color color{255, 235, 160, 220};
-        float remaining = 0.08f;
-    };
-
-    const SpriteAnimationSet* get_anim_set(const std::string& sprite_dir);
-    const TextureEntry* get_hud_icon(const std::string& relative_path);
     void ingest_snapshot(const net::WorldSnapshotMsg& snap);
     void ingest_combat_events();
 
@@ -80,6 +59,7 @@ private:
     Renderer25D& renderer_;
     AudioManager& audio_;
     NetworkClient& net_;
+    AnimationCache& anims_;
 
     MapDef active_map_{};
     bool has_active_map_ = false;
@@ -95,21 +75,16 @@ private:
     bool charging_throw_ = false;
     float throw_charge_sec_ = 0.0f;
     float pending_throw_charge_ = 0.0f;
-    bool show_inspector_ = false;
-    bool manual_mood_override_ = false;
-    int cheat_enemy_idx_ = 0;
-    bool cheat_god_ui_ = false;
-    bool cheat_inf_ammo_ui_ = false;
+
+    ui::MatchHud hud_;
+    ui::MatchHudState hud_state_{};
 
     std::vector<VisualObstacle> obstacles_;
     std::unordered_map<std::uint32_t, VisualEntity> entities_;
     std::unordered_map<std::uint32_t, VisualProjectile> projectiles_;
     std::vector<net::NetHazardZone> hazards_;
     std::vector<net::NetPickupState> pickups_;
-    std::unordered_map<std::string, SpriteAnimationSet> anim_sets_;
-    std::unordered_map<std::string, const TextureEntry*> hud_icons_;
-    std::vector<TimedVfx> glows_;
-    std::vector<TimedTracer> tracers_;
+    SceneVfx vfx_;
 };
 
 } // namespace undying::client

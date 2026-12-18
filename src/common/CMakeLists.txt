@@ -2,6 +2,7 @@ add_library(undying_common STATIC
     content/ContentRegistry.cpp
     net/Protocol.cpp
     world/CampaignGenerator.cpp
+    world/MapSpatial.cpp
 )
 
 add_library(Undying::Common ALIAS undying_common)

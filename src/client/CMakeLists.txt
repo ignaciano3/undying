@@ -6,7 +6,12 @@ add_executable(undying_client
     render/TextureCache.cpp
     render/SpriteSheet.cpp
     render/Renderer25D.cpp
+    render/SceneVisuals.cpp
     sandbox/SandboxScene.cpp
+    ui/LeaderboardUi.cpp
+    ui/MenuBackdrop.cpp
+    ui/MenuScreens.cpp
+    ui/MatchHud.cpp
 )
 
 target_include_directories(undying_client PRIVATE

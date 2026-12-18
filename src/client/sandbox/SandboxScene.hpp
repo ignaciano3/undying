@@ -4,6 +4,7 @@
 #include "content/ContentRegistry.hpp"
 #include "math/Vec3.hpp"
 #include "render/Renderer25D.hpp"
+#include "render/SceneVisuals.hpp"
 #include "render/SpriteSheet.hpp"
 #include "render/TextureCache.hpp"
 
@@ -20,7 +21,8 @@ namespace undying::client {
 /// melee shove, parabolic grenades, and P90 airstrikes.
 class SandboxScene {
 public:
-    SandboxScene(const ContentRegistry& registry, TextureCache& textures, Renderer25D& renderer, AudioManager& audio);
+    SandboxScene(const ContentRegistry& registry, TextureCache& textures, Renderer25D& renderer, AudioManager& audio,
+                 AnimationCache& anims);
 
     void initialize();
     void handle_event(const SDL_Event& event);
@@ -29,12 +31,6 @@ public:
     void render_imgui();
 
 private:
-    struct SandboxObstacle {
-        ObstaclePlacement def{};
-        const TextureEntry* texture = nullptr;
-        bool flat_on_ground = true;
-    };
-
     struct SandboxActor {
         std::string def_id;
         bool is_player = false;
@@ -68,26 +64,9 @@ private:
         float damage = 65.0f;
     };
 
-    struct TimedVfx {
-        Vec3 pos{};
-        float radius = 64.0f;
-        SDL_Color color{255, 200, 90, 220};
-        float remaining = 0.1f;
-        float duration = 0.1f;
-    };
-
-    struct TimedTracer {
-        Vec3 start{};
-        Vec3 end{};
-        SDL_Color color{255, 235, 160, 220};
-        float remaining = 0.08f;
-    };
-
     void load_map(std::size_t map_index);
     void select_soldier(std::size_t soldier_index);
     void spawn_demo_infected();
-    bool collides_any_obstacle(const FootprintBox& box) const noexcept;
-    Vec3 find_clear_spawn(Vec3 desired, float half_w, float half_d, float height) const noexcept;
     void move_actor_with_collisions(SandboxActor& actor, float dx, float dy);
 
     void trigger_shoot();
@@ -96,12 +75,11 @@ private:
     void trigger_grenade_or_airstrike(float charge_ratio);
     void detonate_projectile(const ArcProjectile& proj);
 
-    const SpriteAnimationSet* get_anim_set(const std::string& sprite_dir);
-
     const ContentRegistry& registry_;
     TextureCache& textures_;
     Renderer25D& renderer_;
     AudioManager& audio_;
+    AnimationCache& anims_;
 
     std::size_t active_map_index_ = 0;
     std::size_t active_soldier_index_ = 0;
@@ -112,11 +90,9 @@ private:
     Camera25D camera_{};
     SandboxActor player_{};
     std::vector<SandboxActor> enemies_;
-    std::vector<SandboxObstacle> obstacles_;
+    std::vector<VisualObstacle> obstacles_;
     std::vector<ArcProjectile> projectiles_;
-    std::vector<TimedVfx> glows_;
-    std::vector<TimedTracer> tracers_;
-    std::unordered_map<std::string, SpriteAnimationSet> anim_sets_;
+    SceneVfx vfx_;
 
     // Player combat state
     int mag_ammo_ = 50;

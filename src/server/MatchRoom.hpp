@@ -1,10 +1,12 @@
 #pragma once
 
 #include "AIDirector.hpp"
+#include "SimTypes.hpp"
+#include "ai/EnemyAI.hpp"
+#include "ai/SoldierAI.hpp"
 #include "content/ContentRegistry.hpp"
 #include "math/Vec3.hpp"
 #include "net/Protocol.hpp"
-#include "stats/StatBlock.hpp"
 #include "world/CampaignGenerator.hpp"
 
 #include <cstdint>
@@ -61,6 +63,11 @@ public:
     bool apply_cheat(std::uint32_t player_id, const net::CheatCmdReq& cmd, std::string& error_out);
     void tick(float dt);
 
+    /// Replaces the soldier bot AI controller (falls back to `HeuristicSoldierAI` if null).
+    void set_soldier_controller(std::unique_ptr<ai::ISoldierController> controller);
+    /// Replaces the enemy AI controller (falls back to `HeuristicEnemyAI` if null).
+    void set_enemy_controller(std::unique_ptr<ai::IEnemyController> controller);
+
     net::LobbyStateMsg build_lobby_state() const;
     net::MatchSummary build_summary() const;
     net::WorldSnapshotMsg build_snapshot_for(std::uint32_t player_id) const;
@@ -79,114 +86,6 @@ public:
     float extraction_trigger_x() const noexcept { return extraction_trigger_x_; }
 
 private:
-    struct SimActor {
-        std::uint32_t entity_id = 0;
-        std::uint32_t owner_player_id = 0; // 0 for enemies
-        net::NetEntityKind kind = net::NetEntityKind::Soldier;
-        ContentId content_id = 0;
-        std::string def_id;
-
-        Vec3 pos{};
-        Vec3 vel{};
-        float half_w = 20.0f;
-        float half_d = 12.0f;
-        float height = 96.0f;
-        bool facing_right = true;
-
-        StatBlock stats;
-        float health = 100.0f;
-        float max_health = 100.0f;
-        float temp_health = 0.0f;
-
-        // Soldier weapon, consumable & grenade inventory
-        int primary_mag = 0;
-        int primary_reserve = 0;
-        int sidearm_mag = 15;
-        bool using_sidearm = false;
-        net::NetConsumableKind consumable = net::NetConsumableKind::None;
-        int frag_grenades = 0;
-        int smoke_grenades = 0;
-        bool selected_smoke = false;
-
-        // Downed / revive / pin / status state
-        bool downed = false;
-        bool alive = true;
-        bool is_bot = false;
-        int downs_count = 0;
-        float bleedout_timer = 0.0f;
-        float revive_progress = 0.0f;
-        bool being_revived_this_tick = false;
-        std::uint32_t pinned_by_entity_id = 0;   // On soldier: Jumper entity pinning them
-        std::uint32_t pinning_target_id = 0;     // On Jumper: soldier entity being pinned
-        float smoke_stun_timer = 0.0f;
-
-        // AI & action state
-        net::NetAnimState anim = net::NetAnimState::Idle;
-        float action_lock_timer = 0.0f;
-        float fire_cooldown = 0.0f;
-        float shove_cooldown = 0.0f;
-        float skill_cooldown = 0.0f;
-        float hit_flash = 0.0f;
-        float corpse_timer = 0.0f;
-
-        bool alerted = false;
-        bool guarding = false;          // Spear frontal Protect stance
-        bool leaping = false;           // Jumper airborne leap
-        float attack_cooldown = 0.0f;
-        float special_cooldown = 0.0f;
-        float telegraph_timer = 0.0f;
-        float charge_timer = 0.0f;
-        float speed_mult = 1.0f;
-        float damage_mult = 1.0f;
-        float patrol_origin_x = 0.0f;
-        float bot_think_timer = 0.0f;
-        std::uint32_t bot_target_id = 0;
-        float nav_detour_y = 0.0f;
-        float nav_detour_timer = 0.0f;
-        float nav_stuck_timer = 0.0f;
-        float flank_y_offset = 0.0f;
-        float bot_ability_cooldown = 0.0f;
-
-        FootprintBox footprint() const noexcept { return FootprintBox{pos, half_w, half_d, height}; }
-    };
-
-    struct SimProjectile {
-        std::uint32_t proj_id = 0;
-        net::NetProjectileKind kind = net::NetProjectileKind::FragGrenade;
-        Vec3 pos{};
-        Vec3 vel{};
-        float blast_rx = 220.0f;
-        float blast_ry = 95.0f;
-        float damage = 65.0f;
-        float hazard_duration = 0.0f;
-        float hazard_dps = 0.0f;
-    };
-
-    struct SimHazardZone {
-        std::uint32_t zone_id = 0;
-        net::NetHazardKind kind = net::NetHazardKind::SmokeCloud;
-        float x = 0.0f;
-        float y = 0.0f;
-        float radius_x = 120.0f;
-        float radius_y = 50.0f;
-        float remaining_sec = 0.0f;
-        float dps = 0.0f;
-    };
-
-    struct SimPickup {
-        std::uint32_t pickup_id = 0;
-        net::NetPickupKind kind = net::NetPickupKind::AmmoCrate;
-        float x = 0.0f;
-        float y = 0.0f;
-    };
-
-    struct PendingPickup {
-        net::NetPickupKind kind = net::NetPickupKind::AmmoCrate;
-        float x = 0.0f;
-        float y = 0.0f;
-        float spawn_at_sec = 0.0f;
-    };
-
     struct PendingInput {
         net::ClientInputMsg latest{};
         std::uint16_t latched_edges = 0;
@@ -194,15 +93,11 @@ private:
         bool has_input = false;
     };
 
-    const ObstaclePlacement* find_blocking_obstacle(const FootprintBox& box) const noexcept;
-    bool collides_any_obstacle(const FootprintBox& box) const noexcept;
-    Vec3 find_clear_spawn(Vec3 desired, float half_w, float half_d, float height) const noexcept;
     float enemy_spawn_y(float unit_frac) const noexcept;
     void move_actor_with_collisions(SimActor& actor, float dx, float dy, bool ignore_entities = false);
-    void compute_ai_steering(SimActor& actor, float dx_target, float dy_target, float speed, float dt,
-                             float depth_ratio, float& out_mx, float& out_my) const noexcept;
     void apply_soft_separation(float dt);
 
+    SimWorldView build_world_view() const noexcept;
     const WeaponDef* active_weapon_for(const SimActor& soldier) const noexcept;
     SimActor* find_actor_by_id(std::uint32_t entity_id) noexcept;
     SimActor* find_nearest_soldier(const SimActor& from, bool upright_only = false) noexcept;
@@ -230,11 +125,9 @@ private:
     void update_campaign_extraction(float dt);
 
     void apply_soldier_motion(SimActor& actor, float mx, float my, bool sprinting, float dt, float depth_ratio);
-    void update_bot_ai(SimActor& bot, float dt, float depth_ratio);
-    bool try_bot_use_ability(SimActor& bot, SimActor* primary_target);
-    bool try_bot_smoke_for_revive(SimActor& bot, const SimActor& downed_ally);
-    float pick_offlane_y(float target_y, float preferred_offset) const noexcept;
-    void update_enemy_ai(SimActor& enemy, float dt);
+    void execute_soldier_intent(SimActor& bot, const ai::SoldierIntent& intent, float dt, float depth_ratio);
+    void update_enemy(SimActor& enemy, float dt);
+    void execute_enemy_intent(SimActor& enemy, const EnemyDef& edef, const ai::EnemyIntent& intent, float dt);
     void update_hazards(float dt);
     void cleanup_expired_corpses(float dt);
     void detonate_projectile(const SimProjectile& proj);
@@ -250,6 +143,8 @@ private:
     DifficultyPreset preset_{};
     ThreatDef threat_{};
     std::unique_ptr<AIDirector> director_;
+    std::unique_ptr<ai::ISoldierController> soldier_ai_;
+    std::unique_ptr<ai::IEnemyController> enemy_ai_;
 
     std::uint32_t host_player_id_ = 0;
     std::uint32_t next_bot_seq_ = 0;

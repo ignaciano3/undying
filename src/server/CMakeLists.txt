@@ -3,6 +3,9 @@ add_library(undying_server_lib STATIC
     LeaderboardStore.cpp
     MatchRoom.cpp
     GameServer.cpp
+    ai/Navigation.cpp
+    ai/SoldierAI.cpp
+    ai/EnemyAI.cpp
 )
 
 add_library(Undying::ServerLib ALIAS undying_server_lib)

@@ -1,5 +1,7 @@
 #include "MatchRoom.hpp"
 
+#include "ai/Navigation.hpp"
+
 #include <algorithm>
 #include <cmath>
 
@@ -7,37 +9,7 @@ namespace undying::server {
 
 namespace {
 
-constexpr float kGravityZ = 980.0f;
 constexpr std::size_t kMaxPlayersPerMatch = 4;
-
-float enemy_param(const EnemyDef& def, const char* key, float fallback) noexcept {
-    if (auto it = def.params.find(key); it != def.params.end()) {
-        return it->second;
-    }
-    return fallback;
-}
-
-float estimate_grenade_distance(float charge_ratio) noexcept {
-    const float c = std::clamp(charge_ratio, 0.0f, 1.0f);
-    const float vx = 240.0f + c * 460.0f;
-    const float vz = 360.0f + c * 220.0f;
-    const float t = (vz + std::sqrt(vz * vz + 2.0f * kGravityZ * 68.0f)) / kGravityZ;
-    return 24.0f + vx * t;
-}
-
-float solve_grenade_charge_for_distance(float target_abs_dx) noexcept {
-    float lo = 0.0f;
-    float hi = 1.0f;
-    for (int i = 0; i < 8; ++i) {
-        const float mid = 0.5f * (lo + hi);
-        if (estimate_grenade_distance(mid) < target_abs_dx) {
-            lo = mid;
-        } else {
-            hi = mid;
-        }
-    }
-    return 0.5f * (lo + hi);
-}
 
 } // namespace
 
@@ -45,7 +17,16 @@ MatchRoom::MatchRoom(std::uint32_t match_id, net::GameMode mode, const MapDef& m
                      const ContentRegistry& registry, net::Difficulty difficulty)
     : match_id_(match_id), mode_(mode), base_map_(map), active_map_(map), seed_(seed), registry_(registry),
       difficulty_(difficulty), preset_(registry.difficulty_preset(static_cast<std::size_t>(difficulty))),
-      threat_(map.threat) {}
+      threat_(map.threat), soldier_ai_(std::make_unique<ai::HeuristicSoldierAI>()),
+      enemy_ai_(std::make_unique<ai::HeuristicEnemyAI>()) {}
+
+void MatchRoom::set_soldier_controller(std::unique_ptr<ai::ISoldierController> controller) {
+    soldier_ai_ = controller ? std::move(controller) : std::make_unique<ai::HeuristicSoldierAI>();
+}
+
+void MatchRoom::set_enemy_controller(std::unique_ptr<ai::IEnemyController> controller) {
+    enemy_ai_ = controller ? std::move(controller) : std::make_unique<ai::HeuristicEnemyAI>();
+}
 
 std::string MatchRoom::squad_names_csv() const {
     std::string out;
@@ -295,56 +276,6 @@ bool MatchRoom::set_paused(std::uint32_t player_id, bool paused, std::string& er
     return true;
 }
 
-const ObstaclePlacement* MatchRoom::find_blocking_obstacle(const FootprintBox& box) const noexcept {
-    for (const auto& obs : active_map_.obstacles) {
-        const FootprintBox obs_box{
-            Vec3{obs.x, obs.y, 0.0f}, obs.half_w, obs.half_d, obs.blocks_bullets ? 72.0f : 12.0f};
-        if (box.collides_with(obs_box)) {
-            return &obs;
-        }
-    }
-    return nullptr;
-}
-
-bool MatchRoom::collides_any_obstacle(const FootprintBox& box) const noexcept {
-    return find_blocking_obstacle(box) != nullptr;
-}
-
-Vec3 MatchRoom::find_clear_spawn(Vec3 desired, float half_w, float half_d, float height) const noexcept {
-    const float min_x = 64.0f;
-    const float max_x = std::max(min_x, active_map_.width - 64.0f);
-    desired.x = std::clamp(desired.x, min_x, max_x);
-    desired.y = std::clamp(desired.y, active_map_.road_y_min, active_map_.road_y_max);
-
-    if (!collides_any_obstacle(FootprintBox{desired, half_w + 8.0f, half_d + 6.0f, height})) {
-        return desired;
-    }
-
-    const bool prefer_up = desired.y > (active_map_.road_y_min + active_map_.road_y_max) * 0.5f;
-    for (int step = 1; step <= 16; ++step) {
-        const float dx = static_cast<float>(step) * 32.0f;
-        const float dy = static_cast<float>(step) * 18.0f;
-        const float first_dy = prefer_up ? -dy : dy;
-        const float second_dy = -first_dy;
-        const Vec3 candidates[] = {
-            {desired.x, std::clamp(desired.y + first_dy, active_map_.road_y_min, active_map_.road_y_max), desired.z},
-            {desired.x, std::clamp(desired.y + second_dy, active_map_.road_y_min, active_map_.road_y_max), desired.z},
-            {std::clamp(desired.x - dx, min_x, max_x), desired.y, desired.z},
-            {std::clamp(desired.x + dx, min_x, max_x), desired.y, desired.z},
-            {std::clamp(desired.x - dx, min_x, max_x),
-             std::clamp(desired.y + first_dy, active_map_.road_y_min, active_map_.road_y_max), desired.z},
-            {std::clamp(desired.x + dx, min_x, max_x),
-             std::clamp(desired.y + second_dy, active_map_.road_y_min, active_map_.road_y_max), desired.z},
-        };
-        for (const Vec3& c : candidates) {
-            if (!collides_any_obstacle(FootprintBox{c, half_w + 8.0f, half_d + 6.0f, height})) {
-                return c;
-            }
-        }
-    }
-    return desired;
-}
-
 float MatchRoom::enemy_spawn_y(float unit_frac) const noexcept {
     const float road_span = std::max(0.0f, active_map_.road_y_max - active_map_.road_y_min);
     const float top_margin = std::min(14.0f, road_span * 0.10f);
@@ -377,8 +308,8 @@ std::uint32_t MatchRoom::spawn_enemy_at(std::string_view enemy_id, Vec3 pos, boo
     enemy.kind = net::NetEntityKind::Enemy;
     enemy.content_id = edef->runtime_id;
     enemy.def_id = edef->id;
-    enemy.pos = find_clear_spawn(pos, edef->footprint_half_w, edef->footprint_half_d, edef->height);
-    enemy.patrol_origin_x = enemy.pos.x;
+    enemy.pos = ai::find_clear_spawn(active_map_, pos, edef->footprint_half_w, edef->footprint_half_d, edef->height);
+    enemy.ai.patrol_origin_x = enemy.pos.x;
     enemy.half_w = edef->footprint_half_w;
     enemy.half_d = edef->footprint_half_d;
     enemy.height = edef->height;
@@ -389,22 +320,7 @@ std::uint32_t MatchRoom::spawn_enemy_at(std::string_view enemy_id, Vec3 pos, boo
     enemy.damage_mult = dmg_mult * preset_.damage_mult;
     enemy.alerted = alerted;
     enemy.special_cooldown = (edef->behavior_profile == "leap_pinner") ? 0.35f : 1.5f;
-
-    const std::uint32_t h = enemy.entity_id * 2654435761u ^ seed_;
-    const float sign = ((enemy.entity_id % 2u) == 0u) ? 1.0f : -1.0f;
-    const float frac = static_cast<float>((h >> 8) % 100u) / 100.0f;
-    if (edef->behavior_profile == "leap_pinner") {
-        enemy.flank_y_offset = sign * (62.0f + 26.0f * frac);
-    } else if (edef->behavior_profile == "corrosive_spitter") {
-        enemy.flank_y_offset = sign * (58.0f + 28.0f * frac);
-    } else if (edef->behavior_profile == "scream_summoner") {
-        enemy.flank_y_offset = sign * (56.0f + 28.0f * frac);
-    } else if (edef->behavior_profile == "frontal_guard_charger") {
-        enemy.flank_y_offset = sign * (18.0f + 16.0f * frac);
-    } else {
-        constexpr float kCommonSlots[5] = {-62.0f, 58.0f, -34.0f, 36.0f, 0.0f};
-        enemy.flank_y_offset = kCommonSlots[enemy.entity_id % 5u] + (frac - 0.5f) * 14.0f;
-    }
+    enemy.ai.flank_y_offset = ai::compute_initial_flank_offset(enemy.entity_id, seed_, edef->behavior_profile);
 
     const std::uint32_t id = enemy.entity_id;
     actors_.push_back(std::move(enemy));
@@ -437,7 +353,7 @@ void MatchRoom::spawn_hazard_zone(net::NetHazardKind kind, float x, float y, flo
 }
 
 std::uint32_t MatchRoom::spawn_pickup(net::NetPickupKind kind, float x, float y) {
-    const Vec3 clear = find_clear_spawn({x, y, 0.0f}, 24.0f, 14.0f, 36.0f);
+    const Vec3 clear = ai::find_clear_spawn(active_map_, {x, y, 0.0f}, 24.0f, 14.0f, 36.0f);
     const std::uint32_t id = next_pickup_id_++;
     pickups_.push_back({id, kind, clear.x, clear.y});
     return id;
@@ -464,7 +380,8 @@ void MatchRoom::spawn_initial_entities() {
 
         const Vec3 desired{200.0f + static_cast<float>(i) * 68.0f,
                            road_mid + (static_cast<float>(i) - 1.0f) * 28.0f, 0.0f};
-        actor.pos = find_clear_spawn(desired, sdef->footprint_half_w, sdef->footprint_half_d, sdef->height);
+        actor.pos = ai::find_clear_spawn(active_map_, desired, sdef->footprint_half_w, sdef->footprint_half_d,
+                                         sdef->height);
         actor.half_w = sdef->footprint_half_w;
         actor.half_d = sdef->footprint_half_d;
         actor.height = sdef->height;
@@ -486,7 +403,7 @@ void MatchRoom::spawn_initial_entities() {
         actor.frag_grenades = sdef->starting_frag_grenades;
         actor.smoke_grenades = sdef->starting_smoke_grenades;
         actor.selected_smoke = (actor.frag_grenades == 0 && actor.smoke_grenades > 0);
-        actor.bot_ability_cooldown = actor.is_bot ? (2.0f + static_cast<float>(i) * 1.5f) : 0.0f;
+        actor.ai.bot_ability_cooldown = actor.is_bot ? (2.0f + static_cast<float>(i) * 1.5f) : 0.0f;
         actors_.push_back(std::move(actor));
     }
 
@@ -876,20 +793,24 @@ bool MatchRoom::apply_cheat(std::uint32_t player_id, const net::CheatCmdReq& cmd
     return false;
 }
 
+SimWorldView MatchRoom::build_world_view() const noexcept {
+    return SimWorldView{active_map_, registry_, actors_, hazards_, pickups_, host_player_id_};
+}
+
 const WeaponDef* MatchRoom::active_weapon_for(const SimActor& soldier) const noexcept {
     const SoldierDef* sdef = registry_.find_soldier(soldier.def_id);
     if (!sdef) return nullptr;
     return registry_.find_weapon(soldier.using_sidearm ? sdef->sidearm_weapon_id : sdef->primary_weapon_id);
 }
 
-MatchRoom::SimActor* MatchRoom::find_actor_by_id(std::uint32_t entity_id) noexcept {
+SimActor* MatchRoom::find_actor_by_id(std::uint32_t entity_id) noexcept {
     for (auto& a : actors_) {
         if (a.entity_id == entity_id) return &a;
     }
     return nullptr;
 }
 
-MatchRoom::SimActor* MatchRoom::find_nearest_soldier(const SimActor& from, bool upright_only) noexcept {
+SimActor* MatchRoom::find_nearest_soldier(const SimActor& from, bool upright_only) noexcept {
     SimActor* best = nullptr;
     float best_dist_sq = 1e18f;
     for (auto& a : actors_) {
@@ -1061,7 +982,7 @@ void MatchRoom::apply_damage_to_enemy(SimActor& enemy, float amount, float knock
 void MatchRoom::move_actor_with_collisions(SimActor& actor, float dx, float dy, bool ignore_entities) {
     auto blocked = [&](const Vec3& candidate) {
         const FootprintBox box{candidate, actor.half_w, actor.half_d, actor.height};
-        if (collides_any_obstacle(box)) return true;
+        if (ai::collides_any_obstacle(active_map_, box)) return true;
         if (ignore_entities) return false;
         for (const auto& other : actors_) {
             if (other.entity_id == actor.entity_id || !other.alive) continue;
@@ -1090,138 +1011,6 @@ void MatchRoom::move_actor_with_collisions(SimActor& actor, float dx, float dy, 
     if (!blocked(next_y)) {
         actor.pos.y = next_y.y;
     }
-}
-
-void MatchRoom::compute_ai_steering(SimActor& actor, float dx_target, float dy_target, float speed, float dt,
-                                    float depth_ratio, float& out_mx, float& out_my) const noexcept {
-    actor.nav_detour_timer = std::max(0.0f, actor.nav_detour_timer - dt);
-
-    float mx = (std::abs(dx_target) > 4.0f) ? (dx_target > 0.0f ? 1.0f : -1.0f) : 0.0f;
-    float my = (std::abs(dy_target) > 4.0f) ? std::clamp(dy_target / 28.0f, -1.0f, 1.0f) : 0.0f;
-
-    auto rel_x_to = [&](float target_x) -> float {
-        return active_map_.circular_wrap ? wrapped_delta_x(actor.pos.x, target_x, active_map_.width)
-                                         : (target_x - actor.pos.x);
-    };
-
-    // 1. Horizontal lookahead probe: find nearest obstacle blocking our X path
-    const ObstaclePlacement* blocking_obs = nullptr;
-    if (mx != 0.0f) {
-        const float lookahead_x = std::max(actor.half_w + 18.0f, speed * dt * 2.5f);
-        const float swept_min_x = (mx > 0.0f) ? -actor.half_w : (-actor.half_w - lookahead_x);
-        const float swept_max_x = (mx > 0.0f) ? (actor.half_w + lookahead_x) : actor.half_w;
-        float best_dist = 1e18f;
-
-        for (const auto& obs : active_map_.obstacles) {
-            const float obs_h = obs.blocks_bullets ? 72.0f : 12.0f;
-            if (actor.pos.z >= obs_h) continue;
-            const float rel_x = rel_x_to(obs.x);
-            if (rel_x * mx <= -obs.half_w) continue;
-            const bool overlap_x = (swept_min_x < rel_x + obs.half_w) && (swept_max_x > rel_x - obs.half_w);
-            const bool overlap_y =
-                (actor.pos.y - actor.half_d < obs.y + obs.half_d) && (actor.pos.y + actor.half_d > obs.y - obs.half_d);
-            if (overlap_x && overlap_y && std::abs(rel_x) < best_dist) {
-                best_dist = std::abs(rel_x);
-                blocking_obs = &obs;
-            }
-        }
-    }
-
-    if (blocking_obs) {
-        constexpr float kLaneMargin = 6.0f;
-        constexpr float kPassClearance = 4.0f;
-        const float raw_top = blocking_obs->y - blocking_obs->half_d - actor.half_d - kLaneMargin;
-        const float raw_bot = blocking_obs->y + blocking_obs->half_d + actor.half_d + kLaneMargin;
-        const float y_top = std::clamp(raw_top, active_map_.road_y_min, active_map_.road_y_max);
-        const float y_bot = std::clamp(raw_bot, active_map_.road_y_min, active_map_.road_y_max);
-
-        const bool top_ok =
-            (y_top <= blocking_obs->y - blocking_obs->half_d - actor.half_d - kPassClearance) &&
-            !collides_any_obstacle(FootprintBox{
-                Vec3{blocking_obs->x, y_top, actor.pos.z}, actor.half_w, actor.half_d + kPassClearance, actor.height});
-        const bool bot_ok =
-            (y_bot >= blocking_obs->y + blocking_obs->half_d + actor.half_d + kPassClearance) &&
-            !collides_any_obstacle(FootprintBox{
-                Vec3{blocking_obs->x, y_bot, actor.pos.z}, actor.half_w, actor.half_d + kPassClearance, actor.height});
-
-        float chosen_y = actor.pos.y;
-        const float target_y = actor.pos.y + dy_target;
-        if (top_ok && !bot_ok) {
-            chosen_y = y_top;
-        } else if (bot_ok && !top_ok) {
-            chosen_y = y_bot;
-        } else if (top_ok && bot_ok) {
-            if (actor.nav_detour_timer > 0.0f) {
-                // Keep hysteresis with current detour so we don't flip mid-bypass
-                chosen_y = (std::abs(y_top - actor.nav_detour_y) <= std::abs(y_bot - actor.nav_detour_y)) ? y_top : y_bot;
-            } else {
-                const float cost_top = std::abs(y_top - actor.pos.y) + 0.25f * std::abs(y_top - target_y);
-                const float cost_bot = std::abs(y_bot - actor.pos.y) + 0.25f * std::abs(y_bot - target_y);
-                chosen_y = (cost_top <= cost_bot) ? y_top : y_bot;
-            }
-        } else {
-            // Both lanes tight: bias toward whichever road edge gives more clearance
-            chosen_y = (std::abs(active_map_.road_y_min - blocking_obs->y) >=
-                        std::abs(active_map_.road_y_max - blocking_obs->y))
-                           ? active_map_.road_y_min
-                           : active_map_.road_y_max;
-        }
-
-        actor.nav_detour_y = chosen_y;
-        actor.nav_detour_timer = 0.45f;
-    } else if (actor.nav_detour_timer > 0.0f) {
-        // Release detour early once we've cleared every obstacle's X-span
-        bool alongside_obstacle = false;
-        for (const auto& obs : active_map_.obstacles) {
-            const float rel_x = rel_x_to(obs.x);
-            if (std::abs(rel_x) < obs.half_w + actor.half_w + 6.0f) {
-                alongside_obstacle = true;
-                break;
-            }
-        }
-        if (!alongside_obstacle) {
-            actor.nav_detour_timer = 0.0f;
-        }
-    }
-
-    // 2. Apply active horizontal detour
-    if (actor.nav_detour_timer > 0.0f) {
-        const float dy_detour = actor.nav_detour_y - actor.pos.y;
-        if (std::abs(dy_detour) > 1.5f || blocking_obs != nullptr) {
-            if (std::abs(dy_detour) > 1.5f) {
-                my = (dy_detour > 0.0f) ? 1.0f : -1.0f;
-            } else {
-                my = 0.0f;
-            }
-            if (mx != 0.0f) {
-                Vec3 probe_x = actor.pos;
-                probe_x.x += mx * std::max(6.0f, speed * dt);
-                if (active_map_.circular_wrap) {
-                    probe_x.x = wrap_x(probe_x.x, active_map_.width);
-                }
-                if (collides_any_obstacle(FootprintBox{probe_x, actor.half_w, actor.half_d, actor.height})) {
-                    // Dedicate full movement speed to sliding vertically clear of the obstacle face
-                    mx = 0.0f;
-                }
-            }
-        } else {
-            // Reached bypass lane: hold steady Y while gliding past the obstacle
-            my = 0.0f;
-        }
-    } else if (mx == 0.0f && my != 0.0f) {
-        // 3. Pure vertical movement (e.g. bot aligning in depth): strafe past blocking obstacle
-        Vec3 probe_y = actor.pos;
-        probe_y.y = std::clamp(probe_y.y + my * std::max(8.0f, speed * depth_ratio * dt), active_map_.road_y_min,
-                               active_map_.road_y_max);
-        if (const auto* vobs = find_blocking_obstacle(FootprintBox{probe_y, actor.half_w, actor.half_d, actor.height})) {
-            const float rel_x = rel_x_to(vobs->x);
-            mx = (rel_x >= 0.0f) ? -1.0f : 1.0f;
-            my = 0.0f;
-        }
-    }
-
-    out_mx = mx;
-    out_my = my;
 }
 
 void MatchRoom::apply_soft_separation(float dt) {
@@ -1256,7 +1045,7 @@ void MatchRoom::apply_soft_separation(float dt) {
                 } else {
                     push_x += sx;
                 }
-            } else if (a.kind == net::NetEntityKind::Enemy && a.nav_detour_timer <= 0.0f &&
+            } else if (a.kind == net::NetEntityKind::Enemy && a.ai.nav_detour_timer <= 0.0f &&
                        std::abs(dx) < min_x + 36.0f && std::abs(dy) < min_y + 14.0f) {
                 const float sy = (dy != 0.0f) ? (dy > 0.0f ? 1.0f : -1.0f) : ((a.entity_id % 2 == 0) ? 1.0f : -1.0f);
                 push_y += 0.55f * sy;
@@ -1669,15 +1458,7 @@ void MatchRoom::update_campaign_extraction(float dt) {
     }
 }
 
-float MatchRoom::pick_offlane_y(float target_y, float preferred_offset) const noexcept {
-    float candidate = std::clamp(target_y + preferred_offset, active_map_.road_y_min, active_map_.road_y_max);
-    if (std::abs(preferred_offset) >= 40.0f && std::abs(candidate - target_y) < 32.0f) {
-        candidate = std::clamp(target_y - preferred_offset, active_map_.road_y_min, active_map_.road_y_max);
-    }
-    return candidate;
-}
-
-void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
+void MatchRoom::update_enemy(SimActor& enemy, float dt) {
     enemy.attack_cooldown = std::max(0.0f, enemy.attack_cooldown - dt);
     enemy.special_cooldown = std::max(0.0f, enemy.special_cooldown - dt);
     enemy.smoke_stun_timer = std::max(0.0f, enemy.smoke_stun_timer - dt);
@@ -1711,10 +1492,6 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
     const EnemyDef* edef = registry_.find_enemy(enemy.def_id);
     if (!edef) return;
 
-    const bool stunned = (enemy.smoke_stun_timer > 0.0f);
-    const float walk_spd = edef->walk_speed * enemy.speed_mult * (stunned ? 0.65f : 1.0f);
-    const float run_spd = stunned ? walk_spd : (edef->run_speed * enemy.speed_mult);
-    const float depth_ratio = registry_.gameplay_config().depth_speed_ratio;
     const float dmg = edef->damage * enemy.damage_mult;
 
     // 1. Jumper maintaining an active pin on a soldier
@@ -1736,129 +1513,129 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
         return;
     }
 
-    SimActor* target = find_nearest_soldier(enemy, false);
-    if (!target) {
-        enemy.anim = net::NetAnimState::Idle;
-        return;
-    }
-
-    const float dx = target->pos.x - enemy.pos.x;
-    const float dy = target->pos.y - enemy.pos.y;
-    const float abs_dx = std::abs(dx);
-    const float abs_dy = std::abs(dy);
-    const bool depth_aligned = enemy.footprint().aligned_in_depth(target->footprint());
-
     // 2. Airborne Jumper landing impact check
     if (edef->behavior_profile == "leap_pinner" && (enemy.leaping || just_landed_from_leap)) {
-        if (enemy.leaping) {
-            enemy.anim = net::NetAnimState::Jump;
-        }
-        const bool descending_or_landed = just_landed_from_leap || (enemy.vel.z <= 0.0f && enemy.pos.z < 55.0f);
-        if (descending_or_landed && abs_dx <= 58.0f && abs_dy <= 38.0f && target->alive) {
-            enemy.leaping = false;
-            enemy.pos.z = 0.0f;
-            enemy.vel = {};
-            apply_damage_to_soldier(*target, dmg);
-            if (target->alive && count_upright_soldiers() >= 2 && target->pinned_by_entity_id == 0) {
-                enemy.pinning_target_id = target->entity_id;
-                target->pinned_by_entity_id = enemy.entity_id;
-                pending_events_.push_back({net::CombatEventKind::PinStart, target->pos, 0.0f, 44.0f, 0});
+        SimActor* target = find_nearest_soldier(enemy, false);
+        if (!target) {
+            if (enemy.leaping) {
+                enemy.anim = net::NetAnimState::Jump;
+                return;
             }
-            return;
-        }
-        if (enemy.leaping) {
-            return;
-        }
-    }
-
-    // 3. Witch passive / startled scream behavior
-    if (edef->behavior_profile == "scream_summoner") {
-        const float startle_r = enemy_param(*edef, "startle_radius", 170.0f);
-        if (!enemy.alerted) {
-            if (abs_dx <= startle_r && abs_dy <= 95.0f) {
-                enemy.alerted = true;
-                enemy.special_cooldown = 0.0f;
-            } else {
-                enemy.anim = net::NetAnimState::Idle;
+        } else {
+            if (enemy.leaping) {
+                enemy.anim = net::NetAnimState::Jump;
+            }
+            const float abs_dx = std::abs(target->pos.x - enemy.pos.x);
+            const float abs_dy = std::abs(target->pos.y - enemy.pos.y);
+            const bool descending_or_landed = just_landed_from_leap || (enemy.vel.z <= 0.0f && enemy.pos.z < 55.0f);
+            if (descending_or_landed && abs_dx <= 58.0f && abs_dy <= 38.0f && target->alive) {
+                enemy.leaping = false;
+                enemy.pos.z = 0.0f;
+                enemy.vel = {};
+                apply_damage_to_soldier(*target, dmg);
+                if (target->alive && count_upright_soldiers() >= 2 && target->pinned_by_entity_id == 0) {
+                    enemy.pinning_target_id = target->entity_id;
+                    target->pinned_by_entity_id = enemy.entity_id;
+                    pending_events_.push_back({net::CombatEventKind::PinStart, target->pos, 0.0f, 44.0f, 0});
+                }
+                return;
+            }
+            if (enemy.leaping) {
                 return;
             }
         }
-        if (enemy.special_cooldown <= 0.0f) {
-            enemy.special_cooldown = enemy_param(*edef, "scream_cooldown_sec", 14.0f);
-            enemy.action_lock_timer = 0.75f;
-            enemy.anim = net::NetAnimState::Scream;
-            pending_events_.push_back({net::CombatEventKind::WitchScream, enemy.pos, 0.0f, 220.0f, 0});
-            if (director_) {
-                const int horde_n = static_cast<int>(enemy_param(*edef, "scream_horde_size", 6.0f));
-                auto horde = director_->trigger_witch_horde(horde_n, collect_telemetry());
-                deferred_spawns_.insert(deferred_spawns_.end(), horde.begin(), horde.end());
-            }
-            return;
-        }
     }
 
-    // Sight acquisition for non-Witch infected
-    if (!enemy.alerted) {
-        if (abs_dx <= edef->sight_radius) {
-            enemy.alerted = true;
-        } else {
-            // Calm street patrol (reverse direction if blocked by an obstacle)
-            const float offset = enemy.pos.x - enemy.patrol_origin_x;
-            if (offset > 120.0f) enemy.facing_right = false;
-            if (offset < -120.0f) enemy.facing_right = true;
+    const float depth_ratio = registry_.gameplay_config().depth_speed_ratio;
+    const ai::EnemyIntent intent = enemy_ai_->decide(build_world_view(), enemy, *edef, enemy.ai, dt, depth_ratio);
+    execute_enemy_intent(enemy, *edef, intent, dt);
+}
+
+void MatchRoom::execute_enemy_intent(SimActor& enemy, const EnemyDef& edef, const ai::EnemyIntent& intent, float dt) {
+    if (intent.become_alerted) {
+        enemy.alerted = true;
+    }
+    if (intent.has_facing) {
+        enemy.facing_right = intent.facing_right;
+    }
+    enemy.guarding = intent.guarding;
+
+    const bool stunned = (enemy.smoke_stun_timer > 0.0f);
+    const float walk_spd = edef.walk_speed * enemy.speed_mult * (stunned ? 0.65f : 1.0f);
+    const float run_spd = stunned ? walk_spd : (edef.run_speed * enemy.speed_mult);
+    const float depth_ratio = registry_.gameplay_config().depth_speed_ratio;
+    const float dmg = edef.damage * enemy.damage_mult;
+
+    switch (intent.action) {
+        case ai::EnemyActionKind::Idle:
+            enemy.anim = net::NetAnimState::Idle;
+            break;
+
+        case ai::EnemyActionKind::Patrol: {
             const float before_x = enemy.pos.x;
             move_actor_with_collisions(enemy, (enemy.facing_right ? 1.0f : -1.0f) * walk_spd * 0.5f * dt, 0.0f);
             if (std::abs(enemy.pos.x - before_x) < 0.05f) {
                 enemy.facing_right = !enemy.facing_right;
             }
             enemy.anim = net::NetAnimState::Walk;
-            return;
+            break;
         }
-    }
 
-    enemy.facing_right = (dx >= 0.0f);
+        case ai::EnemyActionKind::WitchScream:
+            enemy.special_cooldown = enemy_param(edef, "scream_cooldown_sec", 14.0f);
+            enemy.action_lock_timer = 0.75f;
+            enemy.anim = net::NetAnimState::Scream;
+            pending_events_.push_back({net::CombatEventKind::WitchScream, enemy.pos, 0.0f, 220.0f, 0});
+            if (director_) {
+                const int horde_n = static_cast<int>(enemy_param(edef, "scream_horde_size", 6.0f));
+                auto horde = director_->trigger_witch_horde(horde_n, collect_telemetry());
+                deferred_spawns_.insert(deferred_spawns_.end(), horde.begin(), horde.end());
+            }
+            break;
 
-    // 4. Jumper crouch telegraph -> parabolic leap (supports diagonal side-lane pounces)
-    if (edef->behavior_profile == "leap_pinner") {
-        if (enemy.telegraph_timer > 0.0f) {
+        case ai::EnemyActionKind::StartLeapTelegraph:
+            enemy.telegraph_timer = intent.telegraph_duration > 0.0f
+                                        ? intent.telegraph_duration
+                                        : enemy_param(edef, "crouch_telegraph_sec", 0.40f);
+            enemy.anim = net::NetAnimState::CrouchTelegraph;
+            break;
+
+        case ai::EnemyActionKind::ContinueLeapTelegraph:
             enemy.telegraph_timer -= dt;
             enemy.anim = net::NetAnimState::CrouchTelegraph;
             if (enemy.telegraph_timer <= 0.0f && !stunned) {
-                const float leap_z = enemy_param(*edef, "leap_velocity_z", 430.0f);
+                const float leap_z = enemy_param(edef, "leap_velocity_z", 430.0f);
                 const float air_time = std::max(0.35f, (2.0f * leap_z) / kGravityZ);
                 const float effective_air_t = std::max(0.25f, (1.0f - std::exp(-1.4f * air_time)) / 1.4f);
                 enemy.leaping = true;
                 enemy.vel.z = leap_z;
-                enemy.vel.x = std::clamp(dx / effective_air_t, -820.0f, 820.0f);
-                enemy.vel.y = std::clamp(dy / effective_air_t, -390.0f, 390.0f);
-                enemy.special_cooldown = enemy_param(*edef, "leap_cooldown_sec", 3.5f);
+                enemy.vel.x = std::clamp(intent.target_dx / effective_air_t, -820.0f, 820.0f);
+                enemy.vel.y = std::clamp(intent.target_dy / effective_air_t, -390.0f, 390.0f);
+                enemy.special_cooldown = enemy_param(edef, "leap_cooldown_sec", 3.5f);
                 enemy.anim = net::NetAnimState::Jump;
             }
-            return;
-        }
-        const float dist_2d = std::hypot(dx, dy);
-        if (!stunned && enemy.special_cooldown <= 0.0f && dist_2d >= 75.0f && abs_dx <= edef->attack_range &&
-            abs_dy <= 185.0f) {
-            enemy.telegraph_timer = enemy_param(*edef, "crouch_telegraph_sec", 0.40f);
-            enemy.anim = net::NetAnimState::CrouchTelegraph;
-            return;
-        }
-    }
+            break;
 
-    // 5. Spear frontal Protect guard & telegraphed lunge charge
-    if (edef->behavior_profile == "frontal_guard_charger") {
-        if (enemy.telegraph_timer > 0.0f) {
+        case ai::EnemyActionKind::StartChargeTelegraph:
+            enemy.telegraph_timer = intent.telegraph_duration > 0.0f
+                                        ? intent.telegraph_duration
+                                        : enemy_param(edef, "charge_telegraph_sec", 0.55f);
+            enemy.guarding = true;
+            enemy.anim = net::NetAnimState::Protect;
+            break;
+
+        case ai::EnemyActionKind::ContinueChargeTelegraph:
             enemy.telegraph_timer -= dt;
             enemy.guarding = true;
             enemy.anim = net::NetAnimState::Protect;
             if (enemy.telegraph_timer <= 0.0f) {
                 enemy.guarding = false;
                 enemy.charge_timer = 0.55f;
-                enemy.special_cooldown = enemy_param(*edef, "charge_cooldown_sec", 6.0f);
+                enemy.special_cooldown = enemy_param(edef, "charge_cooldown_sec", 6.0f);
             }
-            return;
-        }
-        if (enemy.charge_timer > 0.0f) {
+            break;
+
+        case ai::EnemyActionKind::ChargeStep: {
             enemy.charge_timer -= dt;
             enemy.guarding = false;
             const float dir = enemy.facing_right ? 1.0f : -1.0f;
@@ -1869,30 +1646,22 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
                 enemy.charge_timer = 0.0f;
             }
             enemy.anim = net::NetAnimState::Run;
-            if (abs_dx <= edef->attack_range && depth_aligned && enemy.attack_cooldown <= 0.0f) {
-                enemy.attack_cooldown = 0.9f;
-                enemy.charge_timer = 0.0f;
-                enemy.anim = net::NetAnimState::Melee;
-                apply_damage_to_soldier(*target, dmg * 1.35f);
+            if (intent.target_abs_dx <= edef.attack_range && intent.target_depth_aligned &&
+                enemy.attack_cooldown <= 0.0f) {
+                if (SimActor* target = find_actor_by_id(intent.target_entity_id)) {
+                    enemy.attack_cooldown = 0.9f;
+                    enemy.charge_timer = 0.0f;
+                    enemy.anim = net::NetAnimState::Melee;
+                    apply_damage_to_soldier(*target, dmg * 1.35f);
+                }
             }
-            return;
+            break;
         }
-        if (!stunned && enemy.special_cooldown <= 0.0f && abs_dx >= 95.0f && abs_dx <= 210.0f && depth_aligned) {
-            enemy.telegraph_timer = enemy_param(*edef, "charge_telegraph_sec", 0.55f);
-            enemy.guarding = true;
-            enemy.anim = net::NetAnimState::Protect;
-            return;
-        }
-        // Hold frontal guard when advancing at mid-range
-        enemy.guarding = (abs_dx > edef->attack_range && abs_dx < 420.0f && depth_aligned);
-    }
 
-    // 6. Venom close spray & long-range arcing acid spit
-    if (edef->behavior_profile == "corrosive_spitter") {
-        const float spray_range = enemy_param(*edef, "spray_range", 140.0f);
-        if (abs_dx <= spray_range && depth_aligned) {
+        case ai::EnemyActionKind::VenomSpray: {
+            const float spray_range = enemy_param(edef, "spray_range", 140.0f);
             enemy.anim = net::NetAnimState::Spray;
-            const float spray_dps = enemy_param(*edef, "spray_dps", 18.0f) * enemy.damage_mult;
+            const float spray_dps = enemy_param(edef, "spray_dps", 18.0f) * enemy.damage_mult;
             const float dir = enemy.facing_right ? 1.0f : -1.0f;
             for (auto& s : actors_) {
                 if (s.kind != net::NetEntityKind::Soldier || !s.alive) continue;
@@ -1907,11 +1676,11 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
                                            Vec3{enemy.pos.x + dir * 28.0f, enemy.pos.y, 58.0f},
                                            enemy.pos.x + dir * spray_range, 24.0f, 0});
             }
-            return;
+            break;
         }
 
-        if (!stunned && enemy.special_cooldown <= 0.0f && abs_dx > spray_range && abs_dx <= edef->attack_range) {
-            enemy.special_cooldown = enemy_param(*edef, "spit_cooldown_sec", 5.0f);
+        case ai::EnemyActionKind::VenomSpit: {
+            enemy.special_cooldown = enemy_param(edef, "spit_cooldown_sec", 5.0f);
             enemy.action_lock_timer = 0.45f;
             enemy.anim = net::NetAnimState::Melee;
 
@@ -1921,97 +1690,51 @@ void MatchRoom::update_enemy_ai(SimActor& enemy, float dt) {
             ball.proj_id = next_proj_id_++;
             ball.kind = net::NetProjectileKind::VenomBall;
             ball.pos = Vec3{enemy.pos.x, enemy.pos.y, 60.0f};
-            ball.vel = Vec3{dx / flight_t, dy / flight_t, vz};
-            ball.blast_rx = enemy_param(*edef, "puddle_radius_x", 68.0f);
-            ball.blast_ry = enemy_param(*edef, "puddle_radius_y", 34.0f);
+            ball.vel = Vec3{intent.target_dx / flight_t, intent.target_dy / flight_t, vz};
+            ball.blast_rx = enemy_param(edef, "puddle_radius_x", 68.0f);
+            ball.blast_ry = enemy_param(edef, "puddle_radius_y", 34.0f);
             ball.damage = dmg * 0.5f;
-            ball.hazard_duration = enemy_param(*edef, "puddle_duration_sec", 6.0f);
-            ball.hazard_dps = enemy_param(*edef, "puddle_dps", 12.0f) * enemy.damage_mult;
+            ball.hazard_duration = enemy_param(edef, "puddle_duration_sec", 6.0f);
+            ball.hazard_dps = enemy_param(edef, "puddle_dps", 12.0f) * enemy.damage_mult;
             projectiles_.push_back(ball);
-            return;
+            break;
         }
-    }
 
-    // Standard melee attack when in footprint edge-to-edge reach & depth contact
-    const bool uses_ranged_attack_range =
-        (edef->behavior_profile == "leap_pinner" || edef->behavior_profile == "corrosive_spitter");
-    const float reach_bonus = uses_ranged_attack_range ? 26.0f : std::max(18.0f, edef->attack_range * 0.55f);
-    const float melee_reach = enemy.half_w + target->half_w + reach_bonus;
-    const bool melee_depth_ok = depth_aligned || (abs_dy <= (enemy.half_d + target->half_d + 8.0f));
-    if (abs_dx <= melee_reach && melee_depth_ok) {
-        enemy.guarding = false;
-        if (enemy.attack_cooldown <= 0.0f) {
-            enemy.attack_cooldown = 1.05f;
-            enemy.action_lock_timer = 0.35f;
-            enemy.anim = net::NetAnimState::Melee;
-            apply_damage_to_soldier(*target, dmg);
-        } else {
-            enemy.anim = net::NetAnimState::Idle;
-        }
-        return;
-    }
-
-    // Chase target along X & depth Y with role-specific off-lane flanking & obstacle steering
-    const float move_spd = (enemy.guarding || stunned) ? walk_spd : run_spd;
-    float chase_dx = (abs_dx > melee_reach * 0.65f) ? dx : 0.0f;
-    float desired_y = target->pos.y;
-
-    if (edef->behavior_profile == "leap_pinner") {
-        if (abs_dx <= 95.0f && enemy.special_cooldown > 1.5f) {
-            desired_y = target->pos.y;
-            chase_dx = (abs_dx > 42.0f) ? dx : 0.0f;
-        } else {
-            desired_y = pick_offlane_y(target->pos.y, enemy.flank_y_offset);
-            if (enemy.special_cooldown > 0.0f && abs_dx < 150.0f) {
-                chase_dx = 0.0f;
+        case ai::EnemyActionKind::MeleeAttack: {
+            enemy.guarding = false;
+            if (enemy.attack_cooldown <= 0.0f) {
+                if (SimActor* target = find_actor_by_id(intent.target_entity_id)) {
+                    enemy.attack_cooldown = 1.05f;
+                    enemy.action_lock_timer = 0.35f;
+                    enemy.anim = net::NetAnimState::Melee;
+                    apply_damage_to_soldier(*target, dmg);
+                } else {
+                    enemy.anim = net::NetAnimState::Idle;
+                }
+            } else {
+                enemy.anim = net::NetAnimState::Idle;
             }
+            break;
         }
-    } else if (edef->behavior_profile == "corrosive_spitter") {
-        const float spray_range = enemy_param(*edef, "spray_range", 140.0f);
-        if (abs_dx > spray_range) {
-            desired_y = pick_offlane_y(target->pos.y, enemy.flank_y_offset);
-            if (abs_dx <= 360.0f && abs_dx >= 210.0f) {
-                chase_dx = 0.0f;
-            } else if (abs_dx < 210.0f && enemy.special_cooldown > 0.0f) {
-                chase_dx = -dx * 0.5f;
+
+        case ai::EnemyActionKind::Move: {
+            const float move_spd = intent.use_run_speed && !stunned ? run_spd : walk_spd;
+            const Vec3 before_pos = enemy.pos;
+            move_actor_with_collisions(enemy, intent.move_x * move_spd * dt,
+                                       intent.move_y * move_spd * depth_ratio * dt);
+
+            const bool actually_moved =
+                (std::abs(enemy.pos.x - before_pos.x) > 0.05f || std::abs(enemy.pos.y - before_pos.y) > 0.05f);
+
+            if (enemy.guarding) {
+                enemy.anim = net::NetAnimState::Protect;
+            } else if (!actually_moved) {
+                enemy.anim = net::NetAnimState::Idle;
+            } else {
+                enemy.anim = (move_spd > walk_spd * 1.15f) ? net::NetAnimState::Run : net::NetAnimState::Walk;
             }
+            break;
         }
-    } else if (edef->behavior_profile == "scream_summoner") {
-        if (abs_dx > 130.0f) {
-            const float offlane_y = pick_offlane_y(target->pos.y, enemy.flank_y_offset);
-            const float flank_weight = std::clamp((abs_dx - 110.0f) / 110.0f, 0.0f, 1.0f);
-            desired_y = target->pos.y + (offlane_y - target->pos.y) * flank_weight;
-        }
-    } else if (edef->behavior_profile == "frontal_guard_charger") {
-        if (abs_dx > 260.0f) {
-            const float flank_weight = std::clamp((abs_dx - 260.0f) / 140.0f, 0.0f, 1.0f);
-            desired_y = std::clamp(target->pos.y + enemy.flank_y_offset * flank_weight, active_map_.road_y_min,
-                                   active_map_.road_y_max);
-        }
-    } else {
-        const float flank_weight = std::clamp((abs_dx - 95.0f) / 140.0f, 0.0f, 1.0f);
-        desired_y = std::clamp(target->pos.y + enemy.flank_y_offset * flank_weight, active_map_.road_y_min,
-                               active_map_.road_y_max);
-    }
-
-    const float dy_desired = desired_y - enemy.pos.y;
-    const float chase_dy = (std::abs(dy_desired) > 6.0f) ? dy_desired : 0.0f;
-    float steer_mx = 0.0f;
-    float steer_my = 0.0f;
-    compute_ai_steering(enemy, chase_dx, chase_dy, move_spd, dt, depth_ratio, steer_mx, steer_my);
-
-    const Vec3 before_pos = enemy.pos;
-    move_actor_with_collisions(enemy, steer_mx * move_spd * dt, steer_my * move_spd * depth_ratio * dt);
-
-    const bool actually_moved =
-        (std::abs(enemy.pos.x - before_pos.x) > 0.05f || std::abs(enemy.pos.y - before_pos.y) > 0.05f);
-
-    if (enemy.guarding) {
-        enemy.anim = net::NetAnimState::Protect;
-    } else if (!actually_moved) {
-        enemy.anim = net::NetAnimState::Idle;
-    } else {
-        enemy.anim = (move_spd > walk_spd * 1.15f) ? net::NetAnimState::Run : net::NetAnimState::Walk;
     }
 }
 
@@ -2177,569 +1900,58 @@ void MatchRoom::apply_soldier_motion(SimActor& actor, float mx, float my, bool s
     }
 }
 
-bool MatchRoom::try_bot_smoke_for_revive(SimActor& bot, const SimActor& downed_ally) {
-    if (bot.downed || bot.pinned_by_entity_id != 0 || bot.smoke_grenades <= 0 || bot.skill_cooldown > 0.0f ||
-        bot.bot_ability_cooldown > 0.0f || bot.action_lock_timer > 0.0f) {
-        return false;
+void MatchRoom::execute_soldier_intent(SimActor& bot, const ai::SoldierIntent& intent, float dt,
+                                       float depth_ratio) {
+    if (intent.heal_self) {
+        handle_soldier_heal_self(bot);
+    }
+    if (intent.use_ability) {
+        if (intent.has_facing) {
+            bot.facing_right = intent.facing_right;
+        }
+        if (intent.has_smoke_selection) {
+            bot.selected_smoke = intent.select_smoke;
+        }
+        handle_soldier_throw(bot, intent.throw_charge);
+    }
+    if (intent.shove) {
+        if (intent.has_shove_facing) {
+            bot.facing_right = intent.shove_facing_right;
+        }
+        handle_soldier_shove(bot);
+    }
+    if (intent.has_facing) {
+        bot.facing_right = intent.facing_right;
+    }
+    if (intent.shoot) {
+        handle_soldier_shoot(bot);
     }
 
-    auto delta_x = [&](float from_x, float to_x) -> float {
-        return active_map_.circular_wrap ? wrapped_delta_x(from_x, to_x, active_map_.width) : (to_x - from_x);
-    };
-
-    for (const auto& h : hazards_) {
-        if (h.kind != net::NetHazardKind::SmokeCloud) continue;
-        if (std::abs(delta_x(h.x, downed_ally.pos.x)) <= 160.0f && std::abs(h.y - downed_ally.pos.y) <= 70.0f) {
-            return false;
-        }
+    const Vec3 before_pos = bot.pos;
+    apply_soldier_motion(bot, intent.move_x, intent.move_y, intent.sprint, dt, depth_ratio);
+    if (intent.has_facing && intent.lock_facing_after_move) {
+        bot.facing_right = intent.facing_right;
     }
 
-    int nearby_enemies = 0;
-    for (const auto& e : actors_) {
-        if (e.kind != net::NetEntityKind::Enemy || !e.alive || e.smoke_stun_timer > 0.0f) continue;
-        const float edx = delta_x(downed_ally.pos.x, e.pos.x);
-        const float edy = e.pos.y - downed_ally.pos.y;
-        if (std::hypot(edx, edy) <= 260.0f) {
-            ++nearby_enemies;
-        }
-    }
-    if (nearby_enemies < 2) {
-        return false;
+    if (intent.interact) {
+        handle_soldier_interact(bot, dt);
     }
 
-    const float dx = delta_x(bot.pos.x, downed_ally.pos.x);
-    const float dy = downed_ally.pos.y - bot.pos.y;
-    const float abs_dx = std::abs(dx);
-    if (std::abs(dy) > 55.0f || abs_dx < 160.0f || abs_dx > 460.0f) {
-        return false;
-    }
-
-    bot.facing_right = (dx >= 0.0f);
-    bot.selected_smoke = true;
-    handle_soldier_throw(bot, solve_grenade_charge_for_distance(abs_dx));
-    bot.bot_ability_cooldown = 10.0f;
-    return true;
-}
-
-bool MatchRoom::try_bot_use_ability(SimActor& bot, SimActor* primary_target) {
-    if (bot.downed || bot.pinned_by_entity_id != 0 || bot.skill_cooldown > 0.0f ||
-        bot.bot_ability_cooldown > 0.0f || bot.action_lock_timer > 0.0f) {
-        return false;
-    }
-    const SoldierDef* sdef = registry_.find_soldier(bot.def_id);
-    if (!sdef) return false;
-
-    auto delta_x = [&](float from_x, float to_x) -> float {
-        return active_map_.circular_wrap ? wrapped_delta_x(from_x, to_x, active_map_.width) : (to_x - from_x);
-    };
-
-    if (sdef->signature_skill_id == "airstrike") {
-        struct DropZone {
-            float x = 0.0f;
-            float y = 0.0f;
-        };
-        std::vector<DropZone> zones;
-        zones.reserve(6);
-        for (int i = 0; i < 6; ++i) {
-            const float drop_x = std::clamp(bot.pos.x - 750.0f + static_cast<float>(i) * 300.0f,
-                                            100.0f, active_map_.width - 100.0f);
-            if (std::abs(drop_x - bot.pos.x) < 175.0f) continue;
-            const float drop_y = active_map_.road_y_min +
-                                 (active_map_.road_y_max - active_map_.road_y_min) *
-                                     (0.2f + 0.65f * static_cast<float>((i * 41) % 100) / 100.0f);
-            zones.push_back({drop_x, drop_y});
-        }
-        if (zones.empty()) return false;
-
-        // Friendly-fire safety: never call airstrike if any alive soldier is in a bomb's padded blast zone
-        for (const auto& s : actors_) {
-            if (s.kind != net::NetEntityKind::Soldier || !s.alive) continue;
-            for (const auto& z : zones) {
-                if (s.footprint().within_elliptical_aoe(z.x, z.y, 205.0f, 88.0f)) {
-                    return false;
-                }
-            }
-        }
-
-        int hit_enemies = 0;
-        for (const auto& e : actors_) {
-            if (e.kind != net::NetEntityKind::Enemy || !e.alive) continue;
-            for (const auto& z : zones) {
-                if (e.footprint().within_elliptical_aoe(z.x, z.y, 220.0f, 90.0f)) {
-                    ++hit_enemies;
-                    break;
-                }
-            }
-        }
-        if (hit_enemies > 12) {
-            handle_soldier_throw(bot, 0.5f);
-            bot.bot_ability_cooldown = 14.0f;
-            return true;
-        }
-        return false;
-    }
-
-    if (sdef->signature_skill_id == "grenade_kit") {
-        auto eval_cluster = [&](const SimActor& anchor, float rx, float ry, bool ignore_stunned,
-                                float& out_charge, float& out_dx, int& out_count, bool& out_special) {
-            const float dx = delta_x(bot.pos.x, anchor.pos.x);
-            const float abs_dx = std::abs(dx);
-            const float dy = std::abs(anchor.pos.y - bot.pos.y);
-            if (abs_dx < 185.0f || abs_dx > 650.0f || dy > std::min(ry, 85.0f)) {
-                out_count = 0;
-                return false;
-            }
-            const float charge = solve_grenade_charge_for_distance(abs_dx);
-            const float dir = (dx >= 0.0f) ? 1.0f : -1.0f;
-            float land_x = bot.pos.x + dir * estimate_grenade_distance(charge);
-            if (active_map_.circular_wrap) {
-                land_x = wrap_x(land_x, active_map_.width);
-            }
-            const float land_y = bot.pos.y;
-
-            int count = 0;
-            bool special = false;
-            for (const auto& e : actors_) {
-                if (e.kind != net::NetEntityKind::Enemy || !e.alive) continue;
-                if (ignore_stunned && e.smoke_stun_timer > 0.0f) continue;
-                const float ex = bot.pos.x + delta_x(bot.pos.x, e.pos.x);
-                const float local_land_x = bot.pos.x + delta_x(bot.pos.x, land_x);
-                const float ndx = (ex - local_land_x) / rx;
-                const float ndy = (e.pos.y - land_y) / ry;
-                if (ndx * ndx + ndy * ndy <= 1.0f) {
-                    ++count;
-                    const EnemyDef* edef = registry_.find_enemy(e.def_id);
-                    if (edef && edef->is_special) {
-                        special = true;
-                    }
-                }
-            }
-            out_charge = charge;
-            out_dx = dx;
-            out_count = count;
-            out_special = special;
-            return true;
-        };
-
-        // 1. Offensive Frag Grenade on enemy clusters (with friendly-fire check)
-        if (bot.frag_grenades > 0) {
-            float best_charge = 0.0f;
-            float best_dx = 0.0f;
-            int best_score = 0;
-
-            auto try_frag_anchor = [&](const SimActor& anchor) {
-                float charge = 0.0f;
-                float dx = 0.0f;
-                int count = 0;
-                bool special = false;
-                if (!eval_cluster(anchor, 220.0f, 95.0f, false, charge, dx, count, special)) return;
-                if (count <= 5) return;
-
-                const float dir = (dx >= 0.0f) ? 1.0f : -1.0f;
-                const float local_land_x = bot.pos.x + dir * estimate_grenade_distance(charge);
-                for (const auto& s : actors_) {
-                    if (s.kind != net::NetEntityKind::Soldier || !s.alive) continue;
-                    const float sx = bot.pos.x + delta_x(bot.pos.x, s.pos.x);
-                    const float ndx = (sx - local_land_x) / 255.0f;
-                    const float ndy = (s.pos.y - bot.pos.y) / 112.0f;
-                    if (ndx * ndx + ndy * ndy <= 1.0f) {
-                        return; // Abort if any teammate is near blast radius
-                    }
-                }
-
-                const int score = count + (special ? 2 : 0);
-                if (score > best_score) {
-                    best_score = score;
-                    best_charge = charge;
-                    best_dx = dx;
-                }
-            };
-
-            if (primary_target && primary_target->alive) {
-                try_frag_anchor(*primary_target);
-            }
-            if (best_score == 0) {
-                for (const auto& e : actors_) {
-                    if (e.kind == net::NetEntityKind::Enemy && e.alive) {
-                        try_frag_anchor(e);
-                    }
-                }
-            }
-
-            if (best_score > 0) {
-                bot.facing_right = (best_dx >= 0.0f);
-                bot.selected_smoke = false;
-                handle_soldier_throw(bot, best_charge);
-                bot.bot_ability_cooldown = 9.0f;
-                return true;
-            }
-        }
-
-        // 2. Defensive Smoke Grenade on dense approaching clusters (zero friendly fire)
-        if (bot.smoke_grenades > 0) {
-            for (const auto& e : actors_) {
-                if (e.kind != net::NetEntityKind::Enemy || !e.alive || e.smoke_stun_timer > 0.0f) continue;
-                const float abs_dx = std::abs(delta_x(bot.pos.x, e.pos.x));
-                if (abs_dx > 450.0f) continue;
-                float charge = 0.0f;
-                float dx = 0.0f;
-                int count = 0;
-                bool special = false;
-                if (!eval_cluster(e, 185.0f, 75.0f, true, charge, dx, count, special)) continue;
-                if (count < 3) continue;
-
-                const float dir = (dx >= 0.0f) ? 1.0f : -1.0f;
-                float land_x = bot.pos.x + dir * estimate_grenade_distance(charge);
-                if (active_map_.circular_wrap) {
-                    land_x = wrap_x(land_x, active_map_.width);
-                }
-                bool already_smoked = false;
-                for (const auto& h : hazards_) {
-                    if (h.kind == net::NetHazardKind::SmokeCloud &&
-                        std::abs(delta_x(h.x, land_x)) <= 160.0f && std::abs(h.y - bot.pos.y) <= 70.0f) {
-                        already_smoked = true;
-                        break;
-                    }
-                }
-                if (already_smoked) continue;
-
-                bot.facing_right = (dx >= 0.0f);
-                bot.selected_smoke = true;
-                handle_soldier_throw(bot, charge);
-                bot.bot_ability_cooldown = 10.0f;
-                return true;
-            }
-        }
-    }
-
-    return false;
-}
-
-void MatchRoom::update_bot_ai(SimActor& bot, float dt, float depth_ratio) {
-    bot.bot_ability_cooldown = std::max(0.0f, bot.bot_ability_cooldown - dt);
-
-    auto delta_x = [&](float from_x, float to_x) -> float {
-        return active_map_.circular_wrap ? wrapped_delta_x(from_x, to_x, active_map_.width) : (to_x - from_x);
-    };
-
-    // 1. Find leader: host's soldier if alive, else nearest alive human soldier
-    SimActor* leader = nullptr;
-    float best_leader_d2 = 1e18f;
-    for (auto& a : actors_) {
-        if (a.kind != net::NetEntityKind::Soldier || !a.alive || a.is_bot) continue;
-        if (a.owner_player_id == host_player_id_) {
-            leader = &a;
-            break;
-        }
-        const float dx = delta_x(bot.pos.x, a.pos.x);
-        const float dy = a.pos.y - bot.pos.y;
-        const float d2 = dx * dx + dy * dy;
-        if (d2 < best_leader_d2) {
-            best_leader_d2 = d2;
-            leader = &a;
-        }
-    }
-
-    if (!leader) {
-        apply_soldier_motion(bot, 0.0f, 0.0f, false, dt, depth_ratio);
-        return;
-    }
-
-    if (bot.pinned_by_entity_id != 0) {
-        if (bot.action_lock_timer <= 0.0f) {
-            bot.anim = net::NetAnimState::Hurt;
-        }
-        return;
-    }
-
-    // 2. Compute 0-based index among living bots for clean formation fan-out
-    int bot_index = 0;
-    for (const auto& a : actors_) {
-        if (&a == &bot) break;
-        if (a.kind == net::NetEntityKind::Soldier && a.is_bot && a.alive) {
-            ++bot_index;
-        }
-    }
-
-    const float facing_dir = leader->facing_right ? 1.0f : -1.0f;
-    float follow_x = leader->pos.x - facing_dir * (90.0f + 60.0f * static_cast<float>(bot_index));
-    if (active_map_.circular_wrap) {
-        follow_x = wrap_x(follow_x, active_map_.width);
+    if (!intent.track_stuck) {
+        bot.ai.nav_stuck_timer = 0.0f;
     } else {
-        follow_x = std::clamp(follow_x, 64.0f, std::max(64.0f, active_map_.width - 64.0f));
-    }
-    float follow_y =
-        std::clamp(leader->pos.y + ((bot_index % 2 == 0) ? -30.0f : 30.0f), active_map_.road_y_min, active_map_.road_y_max);
-    if (collides_any_obstacle(FootprintBox{Vec3{follow_x, follow_y, 0.0f}, bot.half_w, bot.half_d, bot.height})) {
-        const Vec3 clear_follow = find_clear_spawn(Vec3{follow_x, follow_y, 0.0f}, bot.half_w, bot.half_d, bot.height);
-        follow_x = clear_follow.x;
-        follow_y = clear_follow.y;
-    }
-
-    const float dx_leader = delta_x(bot.pos.x, leader->pos.x);
-    const float dy_leader = leader->pos.y - bot.pos.y;
-    const float dist_to_leader = std::hypot(dx_leader, dy_leader);
-
-    // 3. Threat detection (retarget ~every 0.25s or when target is missing/dead/out of range)
-    const WeaponDef* wdef = active_weapon_for(bot);
-    const float max_engage_x = wdef ? std::min(wdef->max_range, 520.0f) : 400.0f;
-
-    bot.bot_think_timer -= dt;
-    SimActor* target = (bot.bot_target_id != 0) ? find_actor_by_id(bot.bot_target_id) : nullptr;
-    if (target && (target->kind != net::NetEntityKind::Enemy || !target->alive ||
-                   std::abs(delta_x(bot.pos.x, target->pos.x)) > max_engage_x ||
-                   std::abs(target->pos.y - bot.pos.y) > 120.0f)) {
-        target = nullptr;
-        bot.bot_target_id = 0;
-    }
-
-    if (!target || bot.bot_think_timer <= 0.0f) {
-        bot.bot_think_timer = 0.25f;
-        SimActor* best = nullptr;
-        float best_dist_sq = 1e18f;
-        for (auto& e : actors_) {
-            if (e.kind != net::NetEntityKind::Enemy || !e.alive) continue;
-            const float edx = delta_x(bot.pos.x, e.pos.x);
-            const float edy = e.pos.y - bot.pos.y;
-            if (std::abs(edx) <= max_engage_x && std::abs(edy) <= 120.0f) {
-                const float d2 = edx * edx + edy * edy;
-                if (d2 < best_dist_sq) {
-                    best_dist_sq = d2;
-                    best = &e;
-                }
-            }
-        }
-        target = best;
-        bot.bot_target_id = target ? target->entity_id : 0;
-    }
-
-    // 4. Downed Last Stand: shoot aligned threat with sidearm, no movement
-    if (bot.downed) {
-        if (target) {
-            const float dx_enemy = delta_x(bot.pos.x, target->pos.x);
-            bot.facing_right = (dx_enemy >= 0.0f);
-            const bool aligned = bot.footprint().aligned_in_depth(target->footprint()) ||
-                                 bot.footprint().aligned_for_headshot(target->footprint());
-            if (aligned) {
-                handle_soldier_shoot(bot);
-            }
-        }
-        if (bot.action_lock_timer <= 0.0f) {
-            bot.anim = net::NetAnimState::Hurt;
-        }
-        return;
-    }
-
-    const float dx_follow = delta_x(bot.pos.x, follow_x);
-    const float dy_follow = follow_y - bot.pos.y;
-
-    const float walk_spd = bot.stats.evaluate(StatId::WalkSpeed);
-    const float sprint_spd = bot.stats.evaluate(StatId::SprintSpeed);
-
-    // Self-heal when carrying medical supplies and injured or near permanent death
-    if (bot.consumable == net::NetConsumableKind::Medkit &&
-        (bot.health < bot.max_health * 0.45f || (bot.downs_count >= 2 && bot.health < bot.max_health))) {
-        handle_soldier_heal_self(bot);
-    } else if (bot.consumable == net::NetConsumableKind::PainPills &&
-               (bot.health + bot.temp_health < bot.max_health * 0.55f)) {
-        handle_soldier_heal_self(bot);
-    }
-
-    // Priority 1: Rescue any pinned teammate (human first, then nearest)
-    SimActor* pinner = nullptr;
-    float best_pin_score = 1e18f;
-    for (auto& ally : actors_) {
-        if (ally.kind != net::NetEntityKind::Soldier || !ally.alive || ally.entity_id == bot.entity_id) continue;
-        if (ally.pinned_by_entity_id == 0) continue;
-        SimActor* candidate_pinner = find_actor_by_id(ally.pinned_by_entity_id);
-        if (!candidate_pinner || !candidate_pinner->alive) continue;
-        const float d = std::hypot(delta_x(bot.pos.x, candidate_pinner->pos.x), candidate_pinner->pos.y - bot.pos.y);
-        const float score = d - (ally.is_bot ? 0.0f : 5000.0f);
-        if (score < best_pin_score) {
-            best_pin_score = score;
-            pinner = candidate_pinner;
-        }
-    }
-    const bool rescuing_pin = (pinner != nullptr);
-    if (rescuing_pin) {
-        target = pinner;
-        bot.bot_target_id = pinner->entity_id;
-        const float dx_pin = delta_x(bot.pos.x, pinner->pos.x);
-        const float dy_pin = pinner->pos.y - bot.pos.y;
-        bot.facing_right = (dx_pin >= 0.0f);
-        if (std::abs(dx_pin) <= 135.0f && std::abs(dy_pin) <= 48.0f && bot.shove_cooldown <= 0.0f) {
-            handle_soldier_shove(bot);
-            apply_soldier_motion(bot, 0.0f, 0.0f, false, dt, depth_ratio);
-            return;
-        }
-        if (std::abs(dx_pin) > max_engage_x) {
-            float mx = 0.0f;
-            float my = 0.0f;
-            compute_ai_steering(bot, dx_pin, dy_pin, sprint_spd, dt, depth_ratio, mx, my);
-            apply_soldier_motion(bot, mx, my, true, dt, depth_ratio);
-            return;
-        }
-    }
-
-    // Priority 2: Revive downed teammate (only the closest upright unpinned bot responds)
-    if (!rescuing_pin) {
-        SimActor* revive_ally = nullptr;
-        float best_revive_score = 1e18f;
-        for (auto& ally : actors_) {
-            if (ally.kind != net::NetEntityKind::Soldier || !ally.alive || !ally.downed ||
-                ally.entity_id == bot.entity_id) {
-                continue;
-            }
-            if (ally.being_revived_this_tick) continue;
-
-            const float my_dist = std::hypot(delta_x(bot.pos.x, ally.pos.x), ally.pos.y - bot.pos.y);
-            bool another_bot_closer = false;
-            for (const auto& other : actors_) {
-                if (other.kind != net::NetEntityKind::Soldier || !other.is_bot || !other.alive || other.downed ||
-                    other.pinned_by_entity_id != 0 || other.entity_id == bot.entity_id) {
-                    continue;
-                }
-                const float other_dist = std::hypot(delta_x(other.pos.x, ally.pos.x), ally.pos.y - other.pos.y);
-                if (other_dist + 1.0f < my_dist ||
-                    (std::abs(other_dist - my_dist) <= 1.0f && other.entity_id < bot.entity_id)) {
-                    another_bot_closer = true;
-                    break;
-                }
-            }
-            if (another_bot_closer) continue;
-
-            const float urgency = ally.bleedout_timer - (ally.is_bot ? 0.0f : 100.0f);
-            if (urgency < best_revive_score) {
-                best_revive_score = urgency;
-                revive_ally = &ally;
-            }
-        }
-
-        if (revive_ally) {
-            if (try_bot_smoke_for_revive(bot, *revive_ally)) {
-                apply_soldier_motion(bot, 0.0f, 0.0f, false, dt, depth_ratio);
-                return;
-            }
-
-            // Shove away enemies crowding the rescuer before channeling
-            if (bot.shove_cooldown <= 0.0f) {
-                for (const auto& e : actors_) {
-                    if (e.kind != net::NetEntityKind::Enemy || !e.alive) continue;
-                    const float edx = delta_x(bot.pos.x, e.pos.x);
-                    const float edy = std::abs(e.pos.y - bot.pos.y);
-                    if (std::abs(edx) < 85.0f && edy < 42.0f) {
-                        bot.facing_right = (edx >= 0.0f);
-                        handle_soldier_shove(bot);
-                        break;
-                    }
-                }
-            }
-
-            const float dx_ally = delta_x(bot.pos.x, revive_ally->pos.x);
-            const float dy_ally = revive_ally->pos.y - bot.pos.y;
-            if (std::abs(dx_ally) <= 82.0f && std::abs(dy_ally) <= 38.0f) {
-                bot.nav_stuck_timer = 0.0f;
-                bot.facing_right = (dx_ally >= 0.0f);
-                apply_soldier_motion(bot, 0.0f, 0.0f, false, dt, depth_ratio);
-                handle_soldier_interact(bot, dt);
-                return;
-            }
-
-            float mx = 0.0f;
-            float my = 0.0f;
-            compute_ai_steering(bot, (std::abs(dx_ally) > 12.0f) ? dx_ally : 0.0f,
-                                (std::abs(dy_ally) > 12.0f) ? dy_ally : 0.0f, sprint_spd, dt, depth_ratio, mx, my);
-            const Vec3 before_pos = bot.pos;
-            apply_soldier_motion(bot, mx, my, true, dt, depth_ratio);
-            const float moved = std::hypot(delta_x(before_pos.x, bot.pos.x), bot.pos.y - before_pos.y);
-            if (moved < 0.5f) {
-                bot.nav_stuck_timer += dt;
-                if (bot.nav_stuck_timer >= 3.0f) {
-                    bot.pos = find_clear_spawn(Vec3{revive_ally->pos.x, revive_ally->pos.y, 0.0f}, bot.half_w,
-                                               bot.half_d, bot.height);
-                    bot.nav_stuck_timer = 0.0f;
-                    bot.nav_detour_timer = 0.0f;
-                }
-            } else {
-                bot.nav_stuck_timer = 0.0f;
-            }
-            return;
-        }
-    }
-
-    // 5. Rejoin leader if far behind (with obstacle steering + stuck failsafe)
-    if (!rescuing_pin && dist_to_leader > 450.0f) {
-        float mx = 0.0f;
-        float my = 0.0f;
-        compute_ai_steering(bot, (std::abs(dx_follow) > 12.0f) ? dx_follow : 0.0f,
-                            (std::abs(dy_follow) > 12.0f) ? dy_follow : 0.0f, sprint_spd, dt, depth_ratio, mx, my);
-        const Vec3 before_pos = bot.pos;
-        apply_soldier_motion(bot, mx, my, true, dt, depth_ratio);
-        const float moved = std::hypot(delta_x(before_pos.x, bot.pos.x), bot.pos.y - before_pos.y);
+        const float moved = std::hypot(ai::delta_x(active_map_, before_pos.x, bot.pos.x), bot.pos.y - before_pos.y);
         if (moved < 0.5f) {
-            bot.nav_stuck_timer += dt;
-            if (bot.nav_stuck_timer >= 3.0f) {
-                bot.pos = find_clear_spawn(Vec3{follow_x, follow_y, 0.0f}, bot.half_w, bot.half_d, bot.height);
-                bot.nav_stuck_timer = 0.0f;
-                bot.nav_detour_timer = 0.0f;
+            bot.ai.nav_stuck_timer += dt;
+            if (intent.allow_stuck_teleport && bot.ai.nav_stuck_timer >= 3.0f) {
+                bot.pos = ai::find_clear_spawn(active_map_, intent.stuck_teleport_dest, bot.half_w, bot.half_d,
+                                               bot.height);
+                bot.ai.nav_stuck_timer = 0.0f;
+                bot.ai.nav_detour_timer = 0.0f;
             }
         } else {
-            bot.nav_stuck_timer = 0.0f;
+            bot.ai.nav_stuck_timer = 0.0f;
         }
-        return;
-    }
-
-    // 6. Engage nearby threat (and trigger tactical abilities when advantageous)
-    if (target) {
-        bot.nav_stuck_timer = 0.0f;
-        if (!rescuing_pin && try_bot_use_ability(bot, target)) {
-            apply_soldier_motion(bot, 0.0f, 0.0f, false, dt, depth_ratio);
-            return;
-        }
-        const float dx_enemy = delta_x(bot.pos.x, target->pos.x);
-        const float dy_enemy = target->pos.y - bot.pos.y;
-        bot.facing_right = (dx_enemy >= 0.0f);
-
-        if (std::abs(dx_enemy) < 55.0f && bot.shove_cooldown <= 0.0f) {
-            handle_soldier_shove(bot);
-        }
-
-        const bool aligned = bot.footprint().aligned_in_depth(target->footprint()) ||
-                             bot.footprint().aligned_for_headshot(target->footprint());
-        if (aligned) {
-            handle_soldier_shoot(bot);
-            apply_soldier_motion(bot, 0.0f, 0.0f, false, dt, depth_ratio);
-        } else {
-            float mx = 0.0f;
-            float my = 0.0f;
-            compute_ai_steering(bot, 0.0f, dy_enemy, walk_spd, dt, depth_ratio, mx, my);
-            apply_soldier_motion(bot, mx, my, false, dt, depth_ratio);
-            bot.facing_right = (dx_enemy >= 0.0f);
-        }
-        return;
-    }
-
-    // Check tactical abilities (e.g. P90 airstrike / long-range frag) even when no close target is in primary range
-    if (try_bot_use_ability(bot, nullptr)) {
-        apply_soldier_motion(bot, 0.0f, 0.0f, false, dt, depth_ratio);
-        return;
-    }
-
-    // 7. Maintain formation around follow point (with obstacle steering)
-    if (std::abs(dx_follow) > 40.0f || std::abs(dy_follow) > 20.0f) {
-        const bool sprint = (std::abs(dx_follow) > 300.0f);
-        float mx = 0.0f;
-        float my = 0.0f;
-        compute_ai_steering(bot, (std::abs(dx_follow) > 40.0f) ? dx_follow : 0.0f,
-                            (std::abs(dy_follow) > 20.0f) ? dy_follow : 0.0f, sprint ? sprint_spd : walk_spd, dt,
-                            depth_ratio, mx, my);
-        const Vec3 before_pos = bot.pos;
-        apply_soldier_motion(bot, mx, my, sprint, dt, depth_ratio);
-        const float moved = std::hypot(delta_x(before_pos.x, bot.pos.x), bot.pos.y - before_pos.y);
-        bot.nav_stuck_timer = (moved < 0.5f) ? (bot.nav_stuck_timer + dt) : 0.0f;
-    } else {
-        bot.nav_stuck_timer = 0.0f;
-        apply_soldier_motion(bot, 0.0f, 0.0f, false, dt, depth_ratio);
     }
 }
 
@@ -2805,7 +2017,9 @@ void MatchRoom::tick(float dt) {
             }
 
             if (actor.is_bot) {
-                update_bot_ai(actor, dt, depth_ratio);
+                const ai::SoldierIntent intent =
+                    soldier_ai_->decide(build_world_view(), actor, actor.ai, dt, depth_ratio);
+                execute_soldier_intent(actor, intent, dt, depth_ratio);
                 continue;
             }
 
@@ -2833,7 +2047,7 @@ void MatchRoom::tick(float dt) {
 
             apply_soldier_motion(actor, inp.move_x, inp.move_y, sprinting, dt, depth_ratio);
         } else {
-            update_enemy_ai(actor, dt);
+            update_enemy(actor, dt);
         }
     }
 
