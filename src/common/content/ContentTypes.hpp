@@ -166,6 +166,49 @@ struct ChunkDef {
     int loot_anchor_count = 2;
 };
 
+struct ProjectileDef {
+    std::string id;
+
+    // Authoritative gameplay tuning
+    float damage = 65.0f;
+    float blast_radius_x = 220.0f;
+    float blast_radius_y = 95.0f;
+    float hazard_duration_sec = 0.0f;
+    float hazard_dps = 0.0f;
+    float knockback_x = 280.0f;
+    float knockback_z = 260.0f;
+
+    // Throw / launch ballistics
+    float spawn_offset_x = 24.0f;
+    float spawn_height_z = 68.0f;
+    float throw_speed_x_min = 240.0f;
+    float throw_speed_x_max = 700.0f;
+    float throw_speed_z_min = 360.0f;
+    float throw_speed_z_max = 580.0f;
+    float launch_velocity_z = 340.0f;
+
+    // Airstrike drop pattern
+    int airstrike_count = 6;
+    float airstrike_start_offset_x = -750.0f;
+    float airstrike_spacing_x = 300.0f;
+    float airstrike_safe_radius_x = 175.0f;
+    float airstrike_map_margin = 100.0f;
+    float airstrike_drop_z = 760.0f;
+    float airstrike_drop_z_step = 115.0f;
+    float airstrike_fall_speed_z = 140.0f;
+
+    // Bot friendly-fire safety padding added to blast radii
+    float ai_safe_margin_x = 35.0f;
+    float ai_safe_margin_y = 17.0f;
+
+    // Presentation
+    std::string visual_kind = "frag_grenade";
+    float visual_radius = 7.0f;
+    std::array<std::uint8_t, 4> visual_color{150, 220, 90, 255};
+    bool visual_rotates = true;
+    float visual_rotation_deg_per_sec = 360.0f;
+};
+
 struct AudioPlaylistDef {
     std::string id;
     std::vector<std::string> tracks;

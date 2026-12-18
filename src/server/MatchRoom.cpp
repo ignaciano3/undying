@@ -1079,21 +1079,24 @@ void MatchRoom::handle_soldier_throw(SimActor& soldier, float charge_ratio) {
         soldier.anim = net::NetAnimState::Grenade;
         soldier.skill_cooldown = cheat_infinite_ammo_ ? 0.4f : sdef->skill_cooldown_sec;
 
-        for (int i = 0; i < 6; ++i) {
-            const float drop_x = std::clamp(soldier.pos.x - 750.0f + static_cast<float>(i) * 300.0f,
-                                            100.0f, active_map_.width - 100.0f);
-            if (std::abs(drop_x - soldier.pos.x) < 175.0f) continue; // Safe buffer around P90 caller
+        const auto& pdef = projectile_def_for(registry_, net::NetProjectileKind::AirstrikeBomb);
+        for (int i = 0; i < pdef.airstrike_count; ++i) {
+            const float drop_x = std::clamp(
+                soldier.pos.x + pdef.airstrike_start_offset_x + static_cast<float>(i) * pdef.airstrike_spacing_x,
+                pdef.airstrike_map_margin, active_map_.width - pdef.airstrike_map_margin);
+            if (std::abs(drop_x - soldier.pos.x) < pdef.airstrike_safe_radius_x) continue; // Safe buffer around P90 caller
             const float drop_y = active_map_.road_y_min +
                                  (active_map_.road_y_max - active_map_.road_y_min) *
                                      (0.2f + 0.65f * static_cast<float>((i * 41) % 100) / 100.0f);
             SimProjectile bomb;
             bomb.proj_id = next_proj_id_++;
             bomb.kind = net::NetProjectileKind::AirstrikeBomb;
-            bomb.pos = Vec3{drop_x, drop_y, 760.0f + static_cast<float>(i) * 115.0f};
-            bomb.vel = Vec3{0.0f, 0.0f, -140.0f};
-            bomb.blast_rx = 185.0f;
-            bomb.blast_ry = 75.0f;
-            bomb.damage = 110.0f;
+            bomb.pos = Vec3{drop_x, drop_y,
+                            pdef.airstrike_drop_z + static_cast<float>(i) * pdef.airstrike_drop_z_step};
+            bomb.vel = Vec3{0.0f, 0.0f, -pdef.airstrike_fall_speed_z};
+            bomb.blast_rx = pdef.blast_radius_x;
+            bomb.blast_ry = pdef.blast_radius_y;
+            bomb.damage = pdef.damage;
             projectiles_.push_back(bomb);
         }
         return;
@@ -1122,17 +1125,20 @@ void MatchRoom::handle_soldier_throw(SimActor& soldier, float charge_ratio) {
     const float dir = soldier.facing_right ? 1.0f : -1.0f;
     const float clamped = std::clamp(charge_ratio, 0.0f, 1.0f);
 
+    const auto kind = throwing_smoke ? net::NetProjectileKind::SmokeGrenade : net::NetProjectileKind::FragGrenade;
+    const auto& pdef = projectile_def_for(registry_, kind);
     SimProjectile gren;
     gren.proj_id = next_proj_id_++;
-    gren.kind = throwing_smoke ? net::NetProjectileKind::SmokeGrenade : net::NetProjectileKind::FragGrenade;
-    gren.pos = Vec3{soldier.pos.x + dir * 24.0f, soldier.pos.y, 68.0f};
-    gren.vel = Vec3{dir * (240.0f + clamped * 460.0f), 0.0f, 360.0f + clamped * 220.0f};
-    if (throwing_smoke) {
-        gren.blast_rx = 185.0f;
-        gren.blast_ry = 75.0f;
-        gren.damage = 0.0f;
-        gren.hazard_duration = 8.0f;
-    }
+    gren.kind = kind;
+    gren.pos = Vec3{soldier.pos.x + dir * pdef.spawn_offset_x, soldier.pos.y, pdef.spawn_height_z};
+    gren.vel = Vec3{dir * (pdef.throw_speed_x_min + clamped * (pdef.throw_speed_x_max - pdef.throw_speed_x_min)),
+                    0.0f,
+                    pdef.throw_speed_z_min + clamped * (pdef.throw_speed_z_max - pdef.throw_speed_z_min)};
+    gren.blast_rx = pdef.blast_radius_x;
+    gren.blast_ry = pdef.blast_radius_y;
+    gren.damage = pdef.damage;
+    gren.hazard_duration = pdef.hazard_duration_sec;
+    gren.hazard_dps = pdef.hazard_dps;
     projectiles_.push_back(gren);
 }
 
@@ -1513,18 +1519,19 @@ void MatchRoom::execute_enemy_intent(SimActor& enemy, const EnemyDef& edef, cons
             enemy.action_lock_timer = 0.45f;
             enemy.anim = net::NetAnimState::Melee;
 
-            const float vz = 340.0f;
+            const auto& pdef = projectile_def_for(registry_, net::NetProjectileKind::VenomBall);
+            const float vz = pdef.launch_velocity_z;
             const float flight_t = (2.0f * vz) / kGravityZ;
             SimProjectile ball;
             ball.proj_id = next_proj_id_++;
             ball.kind = net::NetProjectileKind::VenomBall;
-            ball.pos = Vec3{enemy.pos.x, enemy.pos.y, 60.0f};
+            ball.pos = Vec3{enemy.pos.x, enemy.pos.y, pdef.spawn_height_z};
             ball.vel = Vec3{intent.target_dx / flight_t, intent.target_dy / flight_t, vz};
-            ball.blast_rx = enemy_param(edef, "puddle_radius_x", 68.0f);
-            ball.blast_ry = enemy_param(edef, "puddle_radius_y", 34.0f);
-            ball.damage = dmg * 0.5f;
-            ball.hazard_duration = enemy_param(edef, "puddle_duration_sec", 6.0f);
-            ball.hazard_dps = enemy_param(edef, "puddle_dps", 12.0f) * enemy.damage_mult;
+            ball.blast_rx = pdef.blast_radius_x;
+            ball.blast_ry = pdef.blast_radius_y;
+            ball.damage = pdef.damage * enemy.damage_mult;
+            ball.hazard_duration = pdef.hazard_duration_sec;
+            ball.hazard_dps = pdef.hazard_dps * enemy.damage_mult;
             projectiles_.push_back(ball);
             break;
         }
@@ -1657,6 +1664,7 @@ void MatchRoom::detonate_projectile(const SimProjectile& proj) {
          proj.kind == net::NetProjectileKind::AirstrikeBomb ? std::uint8_t{1} : std::uint8_t{0}});
 
     const float ff_mult = registry_.gameplay_config().friendly_fire_grenade_multiplier;
+    const auto& pdef = projectile_def_for(registry_, proj.kind);
     for (auto& actor : actors_) {
         if (!actor.alive) continue;
         if (!actor.footprint().within_elliptical_aoe(proj.pos.x, proj.pos.y, proj.blast_rx, proj.blast_ry)) continue;
@@ -1665,7 +1673,8 @@ void MatchRoom::detonate_projectile(const SimProjectile& proj) {
             apply_damage_to_soldier(actor, proj.damage * ff_mult);
         } else {
             const float push_dir = (actor.pos.x >= proj.pos.x) ? 1.0f : -1.0f;
-            apply_damage_to_enemy(actor, proj.damage, push_dir * 280.0f, 260.0f, proj.pos.x > actor.pos.x, true, true);
+            apply_damage_to_enemy(actor, proj.damage, push_dir * pdef.knockback_x, pdef.knockback_z,
+                                  proj.pos.x > actor.pos.x, true, true);
         }
     }
 }

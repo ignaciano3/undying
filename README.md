@@ -60,6 +60,7 @@ ctest --test-dir build --output-on-failure
 All soldiers, weapons, enemies, maps, chunks, gameplay tuning, SFX, and music playlists are data-driven via YAML under `config/`:
 - `config/soldiers/*.yaml`
 - `config/weapons/*.yaml`
+- `config/projectiles/*.yaml` (grenade/airstrike/venom damage, blast radii, hazards, visuals)
 - `config/enemies/*.yaml`
 - `config/maps/*.yaml` & `config/chunks/*.yaml`
 - `config/gameplay.yaml`, `config/server.yaml`, `config/client.yaml`

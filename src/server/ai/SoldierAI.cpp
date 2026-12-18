@@ -49,7 +49,8 @@ bool HeuristicSoldierAI::try_smoke_for_revive(const SimWorldView& world, const S
     intent.use_ability = true;
     intent.has_smoke_selection = true;
     intent.select_smoke = true;
-    intent.throw_charge = solve_grenade_charge_for_distance(abs_dx);
+    intent.throw_charge = solve_grenade_charge_for_distance(
+        abs_dx, projectile_def_for(world.registry, net::NetProjectileKind::SmokeGrenade));
     ai_state.bot_ability_cooldown = 10.0f;
     return true;
 }
@@ -65,16 +66,18 @@ bool HeuristicSoldierAI::try_use_ability(const SimWorldView& world, const SimAct
     if (!sdef) return false;
 
     if (sdef->signature_skill_id == "airstrike") {
+        const auto& pdef = projectile_def_for(world.registry, net::NetProjectileKind::AirstrikeBomb);
         struct DropZone {
             float x = 0.0f;
             float y = 0.0f;
         };
         std::vector<DropZone> zones;
-        zones.reserve(6);
-        for (int i = 0; i < 6; ++i) {
-            const float drop_x = std::clamp(bot.pos.x - 750.0f + static_cast<float>(i) * 300.0f,
-                                            100.0f, world.map.width - 100.0f);
-            if (std::abs(drop_x - bot.pos.x) < 175.0f) continue;
+        zones.reserve(static_cast<std::size_t>(std::max(0, pdef.airstrike_count)));
+        for (int i = 0; i < pdef.airstrike_count; ++i) {
+            const float drop_x = std::clamp(
+                bot.pos.x + pdef.airstrike_start_offset_x + static_cast<float>(i) * pdef.airstrike_spacing_x,
+                pdef.airstrike_map_margin, world.map.width - pdef.airstrike_map_margin);
+            if (std::abs(drop_x - bot.pos.x) < pdef.airstrike_safe_radius_x) continue;
             const float drop_y = world.map.road_y_min +
                                  (world.map.road_y_max - world.map.road_y_min) *
                                      (0.2f + 0.65f * static_cast<float>((i * 41) % 100) / 100.0f);
@@ -86,7 +89,9 @@ bool HeuristicSoldierAI::try_use_ability(const SimWorldView& world, const SimAct
         for (const auto& s : world.actors) {
             if (s.kind != net::NetEntityKind::Soldier || !s.alive) continue;
             for (const auto& z : zones) {
-                if (s.footprint().within_elliptical_aoe(z.x, z.y, 205.0f, 88.0f)) {
+                if (s.footprint().within_elliptical_aoe(
+                        z.x, z.y, pdef.blast_radius_x + pdef.ai_safe_margin_x,
+                        pdef.blast_radius_y + pdef.ai_safe_margin_y)) {
                     return false;
                 }
             }
@@ -96,7 +101,7 @@ bool HeuristicSoldierAI::try_use_ability(const SimWorldView& world, const SimAct
         for (const auto& e : world.actors) {
             if (e.kind != net::NetEntityKind::Enemy || !e.alive) continue;
             for (const auto& z : zones) {
-                if (e.footprint().within_elliptical_aoe(z.x, z.y, 220.0f, 90.0f)) {
+                if (e.footprint().within_elliptical_aoe(z.x, z.y, pdef.blast_radius_x, pdef.blast_radius_y)) {
                     ++hit_enemies;
                     break;
                 }
@@ -112,8 +117,11 @@ bool HeuristicSoldierAI::try_use_ability(const SimWorldView& world, const SimAct
     }
 
     if (sdef->signature_skill_id == "grenade_kit") {
+        const auto& frag_def = projectile_def_for(world.registry, net::NetProjectileKind::FragGrenade);
+        const auto& smoke_def = projectile_def_for(world.registry, net::NetProjectileKind::SmokeGrenade);
         auto eval_cluster = [&](const SimActor& anchor, float rx, float ry, bool ignore_stunned,
-                                float& out_charge, float& out_dx, int& out_count, bool& out_special) {
+                                const ProjectileDef& projectile, float& out_charge, float& out_dx,
+                                int& out_count, bool& out_special) {
             const float dx = delta_x(world.map, bot.pos.x, anchor.pos.x);
             const float abs_dx = std::abs(dx);
             const float dy = std::abs(anchor.pos.y - bot.pos.y);
@@ -121,9 +129,9 @@ bool HeuristicSoldierAI::try_use_ability(const SimWorldView& world, const SimAct
                 out_count = 0;
                 return false;
             }
-            const float charge = solve_grenade_charge_for_distance(abs_dx);
+            const float charge = solve_grenade_charge_for_distance(abs_dx, projectile);
             const float dir = (dx >= 0.0f) ? 1.0f : -1.0f;
-            float land_x = bot.pos.x + dir * estimate_grenade_distance(charge);
+            float land_x = bot.pos.x + dir * estimate_grenade_distance(charge, projectile);
             if (world.map.circular_wrap) {
                 land_x = wrap_x(land_x, world.map.width);
             }
@@ -164,16 +172,19 @@ bool HeuristicSoldierAI::try_use_ability(const SimWorldView& world, const SimAct
                 float dx = 0.0f;
                 int count = 0;
                 bool special = false;
-                if (!eval_cluster(anchor, 220.0f, 95.0f, false, charge, dx, count, special)) return;
+                if (!eval_cluster(anchor, frag_def.blast_radius_x, frag_def.blast_radius_y, false, frag_def,
+                                  charge, dx, count, special)) return;
                 if (count <= 5) return;
 
                 const float dir = (dx >= 0.0f) ? 1.0f : -1.0f;
-                const float local_land_x = bot.pos.x + dir * estimate_grenade_distance(charge);
+                const float local_land_x = bot.pos.x + dir * estimate_grenade_distance(charge, frag_def);
+                const float safe_rx = frag_def.blast_radius_x + frag_def.ai_safe_margin_x;
+                const float safe_ry = frag_def.blast_radius_y + frag_def.ai_safe_margin_y;
                 for (const auto& s : world.actors) {
                     if (s.kind != net::NetEntityKind::Soldier || !s.alive) continue;
                     const float sx = bot.pos.x + delta_x(world.map, bot.pos.x, s.pos.x);
-                    const float ndx = (sx - local_land_x) / 255.0f;
-                    const float ndy = (s.pos.y - bot.pos.y) / 112.0f;
+                    const float ndx = (sx - local_land_x) / safe_rx;
+                    const float ndy = (s.pos.y - bot.pos.y) / safe_ry;
                     if (ndx * ndx + ndy * ndy <= 1.0f) {
                         return; // Abort if any teammate is near blast radius
                     }
@@ -220,11 +231,12 @@ bool HeuristicSoldierAI::try_use_ability(const SimWorldView& world, const SimAct
                 float dx = 0.0f;
                 int count = 0;
                 bool special = false;
-                if (!eval_cluster(e, 185.0f, 75.0f, true, charge, dx, count, special)) continue;
+                if (!eval_cluster(e, smoke_def.blast_radius_x, smoke_def.blast_radius_y, true, smoke_def,
+                                  charge, dx, count, special)) continue;
                 if (count < 3) continue;
 
                 const float dir = (dx >= 0.0f) ? 1.0f : -1.0f;
-                float land_x = bot.pos.x + dir * estimate_grenade_distance(charge);
+                float land_x = bot.pos.x + dir * estimate_grenade_distance(charge, smoke_def);
                 if (world.map.circular_wrap) {
                     land_x = wrap_x(land_x, world.map.width);
                 }

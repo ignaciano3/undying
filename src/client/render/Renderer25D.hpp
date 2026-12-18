@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace undying::client {
@@ -50,6 +51,13 @@ enum class ProjectileVisualKind : std::uint8_t {
     AirstrikeBomb = 2,
     VenomBall = 3,
 };
+
+inline ProjectileVisualKind projectile_visual_kind_from_id(std::string_view id) noexcept {
+    if (id == "smoke_grenade") return ProjectileVisualKind::SmokeGrenade;
+    if (id == "airstrike_bomb") return ProjectileVisualKind::AirstrikeBomb;
+    if (id == "venom_ball") return ProjectileVisualKind::VenomBall;
+    return ProjectileVisualKind::FragGrenade;
+}
 
 struct ProjectileDrawCmd {
     Vec3 world_pos{};

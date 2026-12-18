@@ -34,7 +34,13 @@ void compute_steering(const MapDef& map, const SimActor& actor, ActorAIState& na
 /// Estimates horizontal travel distance of a thrown grenade for a normalized charge ratio in [0, 1].
 float estimate_grenade_distance(float charge_ratio) noexcept;
 
+/// Estimates horizontal travel distance using the configured throw ballistics of `projectile`.
+float estimate_grenade_distance(float charge_ratio, const ProjectileDef& projectile) noexcept;
+
 /// Solves for the normalized grenade throw charge needed to reach `target_abs_dx`.
 float solve_grenade_charge_for_distance(float target_abs_dx) noexcept;
+
+/// Solves for the normalized throw charge using `projectile`'s configured throw ballistics.
+float solve_grenade_charge_for_distance(float target_abs_dx, const ProjectileDef& projectile) noexcept;
 
 } // namespace undying::server::ai

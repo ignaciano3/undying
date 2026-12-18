@@ -58,6 +58,7 @@ private:
     struct ArcProjectile {
         Vec3 pos{};
         Vec3 vel{};
+        const ProjectileDef* def = nullptr;
         bool is_airstrike = false;
         float blast_rx = 220.0f;
         float blast_ry = 95.0f;

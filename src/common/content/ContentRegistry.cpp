@@ -115,11 +115,13 @@ void ContentRegistry::load_from_directory(const std::filesystem::path& config_ro
     weapons_.clear();
     soldiers_.clear();
     enemies_.clear();
+    projectiles_.clear();
     maps_.clear();
     chunks_.clear();
     weapon_index_.clear();
     soldier_index_.clear();
     enemy_index_.clear();
+    projectile_index_.clear();
     map_index_.clear();
     chunk_index_.clear();
 
@@ -129,6 +131,7 @@ void ContentRegistry::load_from_directory(const std::filesystem::path& config_ro
     load_weapons(config_root / "weapons");
     load_soldiers(config_root / "soldiers");
     load_enemies(config_root / "enemies");
+    load_projectiles(config_root / "projectiles");
     load_maps(config_root / "maps");
     load_chunks(config_root / "chunks");
 
@@ -308,6 +311,56 @@ void ContentRegistry::load_enemies(const std::filesystem::path& dir) {
     }
 }
 
+void ContentRegistry::load_projectiles(const std::filesystem::path& dir) {
+    for (const auto& file : sorted_yaml_files(dir)) {
+        const YAML::Node root = YAML::LoadFile(file.string());
+        ProjectileDef p;
+        p.id = read_required_string(root, "id", file);
+        p.damage = read_or<float>(root, "damage", p.damage);
+        p.blast_radius_x = read_or<float>(root, "blast_radius_x", p.blast_radius_x);
+        p.blast_radius_y = read_or<float>(root, "blast_radius_y", p.blast_radius_y);
+        p.hazard_duration_sec = read_or<float>(root, "hazard_duration_sec", p.hazard_duration_sec);
+        p.hazard_dps = read_or<float>(root, "hazard_dps", p.hazard_dps);
+        p.knockback_x = read_or<float>(root, "knockback_x", p.knockback_x);
+        p.knockback_z = read_or<float>(root, "knockback_z", p.knockback_z);
+        p.spawn_offset_x = read_or<float>(root, "spawn_offset_x", p.spawn_offset_x);
+        p.spawn_height_z = read_or<float>(root, "spawn_height_z", p.spawn_height_z);
+        p.throw_speed_x_min = read_or<float>(root, "throw_speed_x_min", p.throw_speed_x_min);
+        p.throw_speed_x_max = read_or<float>(root, "throw_speed_x_max", p.throw_speed_x_max);
+        p.throw_speed_z_min = read_or<float>(root, "throw_speed_z_min", p.throw_speed_z_min);
+        p.throw_speed_z_max = read_or<float>(root, "throw_speed_z_max", p.throw_speed_z_max);
+        p.launch_velocity_z = read_or<float>(root, "launch_velocity_z", p.launch_velocity_z);
+        p.airstrike_count = read_or<int>(root, "airstrike_count", p.airstrike_count);
+        p.airstrike_start_offset_x = read_or<float>(root, "airstrike_start_offset_x", p.airstrike_start_offset_x);
+        p.airstrike_spacing_x = read_or<float>(root, "airstrike_spacing_x", p.airstrike_spacing_x);
+        p.airstrike_safe_radius_x = read_or<float>(root, "airstrike_safe_radius_x", p.airstrike_safe_radius_x);
+        p.airstrike_map_margin = read_or<float>(root, "airstrike_map_margin", p.airstrike_map_margin);
+        p.airstrike_drop_z = read_or<float>(root, "airstrike_drop_z", p.airstrike_drop_z);
+        p.airstrike_drop_z_step = read_or<float>(root, "airstrike_drop_z_step", p.airstrike_drop_z_step);
+        p.airstrike_fall_speed_z = read_or<float>(root, "airstrike_fall_speed_z", p.airstrike_fall_speed_z);
+        p.ai_safe_margin_x = read_or<float>(root, "ai_safe_margin_x", p.ai_safe_margin_x);
+        p.ai_safe_margin_y = read_or<float>(root, "ai_safe_margin_y", p.ai_safe_margin_y);
+        p.visual_kind = read_or<std::string>(root, "visual_kind", p.visual_kind);
+        p.visual_radius = read_or<float>(root, "visual_radius", p.visual_radius);
+        p.visual_rotates = read_or<bool>(root, "visual_rotates", p.visual_rotates);
+        p.visual_rotation_deg_per_sec =
+            read_or<float>(root, "visual_rotation_deg_per_sec", p.visual_rotation_deg_per_sec);
+        if (const auto color = root["visual_color"]; color && color.IsSequence() && color.size() == 4) {
+            for (std::size_t i = 0; i < 4; ++i) {
+                p.visual_color[i] = static_cast<std::uint8_t>(
+                    std::clamp(color[i].as<int>(), 0, 255));
+            }
+        }
+        projectiles_.push_back(std::move(p));
+    }
+
+    std::sort(projectiles_.begin(), projectiles_.end(),
+              [](const auto& a, const auto& b) { return a.id < b.id; });
+    for (std::size_t i = 0; i < projectiles_.size(); ++i) {
+        projectile_index_[projectiles_[i].id] = i;
+    }
+}
+
 void ContentRegistry::load_maps(const std::filesystem::path& dir) {
     for (const auto& file : sorted_yaml_files(dir)) {
         const YAML::Node root = YAML::LoadFile(file.string());
@@ -403,6 +456,12 @@ void ContentRegistry::validate_references() const {
                                      s.sidearm_weapon_id + "'");
         }
     }
+    for (const std::string_view required : {"frag_grenade", "smoke_grenade", "airstrike_bomb", "venom_ball"}) {
+        if (!find_projectile(required)) {
+            throw std::runtime_error("Missing required projectile config '" + std::string(required) +
+                                     "' under config/projectiles");
+        }
+    }
 }
 
 void ContentRegistry::compute_manifest_hash() {
@@ -415,6 +474,9 @@ void ContentRegistry::compute_manifest_hash() {
     }
     for (const auto& e : enemies_) {
         fnv1a_mix(hash, "E:" + e.id + ":" + e.behavior_profile + ":" + std::string(enemy_category_name(e.category)));
+    }
+    for (const auto& p : projectiles_) {
+        fnv1a_mix(hash, "P:" + p.id + ":" + p.visual_kind);
     }
     for (const auto& m : maps_) {
         fnv1a_mix(hash, "M:" + m.id);
@@ -438,6 +500,11 @@ const SoldierDef* ContentRegistry::find_soldier(std::string_view id) const noexc
 const EnemyDef* ContentRegistry::find_enemy(std::string_view id) const noexcept {
     const auto it = enemy_index_.find(std::string(id));
     return it == enemy_index_.end() ? nullptr : &enemies_[it->second];
+}
+
+const ProjectileDef* ContentRegistry::find_projectile(std::string_view id) const noexcept {
+    const auto it = projectile_index_.find(std::string(id));
+    return it == projectile_index_.end() ? nullptr : &projectiles_[it->second];
 }
 
 const MapDef* ContentRegistry::find_map(std::string_view id) const noexcept {

@@ -1,0 +1,30 @@
+id: frag_grenade
+display_name: Frag Grenade
+
+# Authoritative gameplay
+damage: 65.0
+blast_radius_x: 220.0
+blast_radius_y: 95.0
+hazard_duration_sec: 0.0
+hazard_dps: 0.0
+knockback_x: 280.0
+knockback_z: 260.0
+
+# Throw ballistics (charge 0..1 interpolates speed)
+spawn_offset_x: 24.0
+spawn_height_z: 68.0
+throw_speed_x_min: 240.0
+throw_speed_x_max: 700.0
+throw_speed_z_min: 360.0
+throw_speed_z_max: 580.0
+
+# Bot friendly-fire safety padding added to blast radii
+ai_safe_margin_x: 35.0
+ai_safe_margin_y: 17.0
+
+# Presentation
+visual_kind: frag_grenade
+visual_radius: 7.0
+visual_color: [150, 220, 90, 255]
+visual_rotates: true
+visual_rotation_deg_per_sec: 360.0

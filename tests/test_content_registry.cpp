@@ -41,6 +41,29 @@ TEST_CASE("ContentRegistry loads all modular YAML manifests deterministically", 
         REQUIRE(sidearm->max_reserve_ammo < 0); // Infinite reserve
     }
 
+    SECTION("Projectile definitions load from YAML") {
+        const auto* frag = reg_a.find_projectile("frag_grenade");
+        const auto* smoke = reg_a.find_projectile("smoke_grenade");
+        const auto* airstrike = reg_a.find_projectile("airstrike_bomb");
+        const auto* venom = reg_a.find_projectile("venom_ball");
+        REQUIRE(frag != nullptr);
+        REQUIRE(smoke != nullptr);
+        REQUIRE(airstrike != nullptr);
+        REQUIRE(venom != nullptr);
+        REQUIRE(reg_a.projectiles().size() == 4);
+
+        REQUIRE(frag->damage == Catch::Approx(65.0f));
+        REQUIRE(frag->blast_radius_x == Catch::Approx(220.0f));
+        REQUIRE(frag->blast_radius_y == Catch::Approx(95.0f));
+        REQUIRE(frag->visual_color[0] == 150);
+        REQUIRE(smoke->damage == Catch::Approx(0.0f));
+        REQUIRE(smoke->hazard_duration_sec == Catch::Approx(8.0f));
+        REQUIRE(airstrike->damage == Catch::Approx(110.0f));
+        REQUIRE(airstrike->airstrike_count == 6);
+        REQUIRE(venom->blast_radius_x == Catch::Approx(68.0f));
+        REQUIRE(venom->hazard_dps == Catch::Approx(12.0f));
+    }
+
     SECTION("All 5 infected archetypes are registered with Normal/Uncommon/Rare categories") {
         REQUIRE(reg_a.enemies().size() == 5);
         const auto* zombie = reg_a.find_enemy("zombie");

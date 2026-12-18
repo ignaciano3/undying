@@ -1,0 +1,30 @@
+id: airstrike_bomb
+display_name: Airstrike Bomb
+
+# Authoritative gameplay
+damage: 110.0
+blast_radius_x: 185.0
+blast_radius_y: 75.0
+knockback_x: 280.0
+knockback_z: 260.0
+
+# Drop pattern
+airstrike_count: 6
+airstrike_start_offset_x: -750.0
+airstrike_spacing_x: 300.0
+airstrike_safe_radius_x: 175.0
+airstrike_map_margin: 100.0
+airstrike_drop_z: 760.0
+airstrike_drop_z_step: 115.0
+airstrike_fall_speed_z: 140.0
+
+# Bot friendly-fire safety padding added to blast radii
+ai_safe_margin_x: 20.0
+ai_safe_margin_y: 13.0
+
+# Presentation
+visual_kind: airstrike_bomb
+visual_radius: 10.0
+visual_color: [255, 110, 50, 255]
+visual_rotates: false
+visual_rotation_deg_per_sec: 0.0

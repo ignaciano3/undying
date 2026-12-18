@@ -138,6 +138,16 @@ enum class NetProjectileKind : std::uint8_t {
     VenomBall = 3,
 };
 
+constexpr std::string_view net_projectile_id(NetProjectileKind kind) noexcept {
+    switch (kind) {
+        case NetProjectileKind::FragGrenade: return "frag_grenade";
+        case NetProjectileKind::SmokeGrenade: return "smoke_grenade";
+        case NetProjectileKind::AirstrikeBomb: return "airstrike_bomb";
+        case NetProjectileKind::VenomBall: return "venom_ball";
+    }
+    return "frag_grenade";
+}
+
 enum class NetHazardKind : std::uint8_t {
     SmokeCloud = 0,
     AcidPuddle = 1,

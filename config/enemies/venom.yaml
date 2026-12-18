@@ -17,7 +17,4 @@ params:
   spray_range: 140.0
   spray_dps: 18.0
   spit_cooldown_sec: 5.0
-  puddle_duration_sec: 6.0
-  puddle_dps: 12.0
-  puddle_radius_x: 68.0
-  puddle_radius_y: 34.0
+  # Acid puddle stats live in config/projectiles/venom_ball.yaml

@@ -351,13 +351,16 @@ void SandboxScene::trigger_grenade_or_airstrike(float charge_ratio) {
     player_.action_lock_timer = 0.42f;
     player_.anim.play("Grenade", false, 14.0f, true);
 
+    const ProjectileDef fallback{};
     if (active_soldier_->signature_skill_id == "airstrike") {
+        const ProjectileDef* pdef = registry_.find_projectile("airstrike_bomb");
+        const ProjectileDef& pd = pdef ? *pdef : fallback;
         skill_cooldown_ = 4.0f; // Fast sandbox cooldown for testing
         camera_.add_trauma(0.28f, 0.50f);
-        // Drop 6 ordnance shells across the visible street outside a safe radius around the player
-        for (int i = 0; i < 6; ++i) {
-            const float drop_x = camera_.x + 180.0f + static_cast<float>(i) * 300.0f;
-            if (std::abs(drop_x - player_.pos.x) < 170.0f) {
+        // Drop ordnance shells across the visible street outside a safe radius around the player
+        for (int i = 0; i < pd.airstrike_count; ++i) {
+            const float drop_x = camera_.x + 180.0f + static_cast<float>(i) * pd.airstrike_spacing_x;
+            if (std::abs(drop_x - player_.pos.x) < pd.airstrike_safe_radius_x) {
                 continue;
             }
             const float drop_y = active_map_
@@ -366,26 +369,34 @@ void SandboxScene::trigger_grenade_or_airstrike(float charge_ratio) {
                                                (0.2f + 0.65f * static_cast<float>((i * 41) % 100) / 100.0f)
                                      : 980.0f;
             ArcProjectile bomb;
-            bomb.pos = Vec3{drop_x, drop_y, 760.0f + static_cast<float>(i) * 115.0f};
-            bomb.vel = Vec3{0.0f, 0.0f, -140.0f};
+            bomb.def = pdef;
+            bomb.pos = Vec3{drop_x, drop_y,
+                            pd.airstrike_drop_z + static_cast<float>(i) * pd.airstrike_drop_z_step};
+            bomb.vel = Vec3{0.0f, 0.0f, -pd.airstrike_fall_speed_z};
             bomb.is_airstrike = true;
-            bomb.blast_rx = 180.0f;
-            bomb.blast_ry = 72.0f;
-            bomb.damage = 95.0f;
+            bomb.blast_rx = pd.blast_radius_x;
+            bomb.blast_ry = pd.blast_radius_y;
+            bomb.damage = pd.damage;
             projectiles_.push_back(bomb);
         }
         return;
     }
 
+    const ProjectileDef* pdef = registry_.find_projectile("frag_grenade");
+    const ProjectileDef& pd = pdef ? *pdef : fallback;
     skill_cooldown_ = 1.2f;
     const float dir = player_.facing_right ? 1.0f : -1.0f;
-    const float speed_x = 240.0f + charge_ratio * 460.0f;
-    const float speed_z = 360.0f + charge_ratio * 220.0f;
+    const float speed_x = pd.throw_speed_x_min + charge_ratio * (pd.throw_speed_x_max - pd.throw_speed_x_min);
+    const float speed_z = pd.throw_speed_z_min + charge_ratio * (pd.throw_speed_z_max - pd.throw_speed_z_min);
 
     ArcProjectile gren;
-    gren.pos = Vec3{player_.pos.x + dir * 24.0f, player_.pos.y, 68.0f};
+    gren.def = pdef;
+    gren.pos = Vec3{player_.pos.x + dir * pd.spawn_offset_x, player_.pos.y, pd.spawn_height_z};
     gren.vel = Vec3{dir * speed_x, 0.0f, speed_z};
     gren.is_airstrike = false;
+    gren.blast_rx = pd.blast_radius_x;
+    gren.blast_ry = pd.blast_radius_y;
+    gren.damage = pd.damage;
     projectiles_.push_back(gren);
 }
 
@@ -588,11 +599,11 @@ void SandboxScene::render() {
 
     // Submit 3D projectiles
     for (const auto& proj : projectiles_) {
-        const ProjectileVisualKind vk =
-            proj.is_airstrike ? ProjectileVisualKind::AirstrikeBomb : ProjectileVisualKind::FragGrenade;
-        renderer_.submit_projectile({proj.pos, proj.is_airstrike ? 10.0f : 7.0f,
-                                     proj.is_airstrike ? SDL_Color{255, 110, 50, 255} : SDL_Color{150, 220, 90, 255},
-                                     true, vk, proj.vel.x >= 0.0f, 0.0f});
+        const ProjectileDef fallback{};
+        const ProjectileDef& pd = proj.def ? *proj.def : fallback;
+        const SDL_Color col{pd.visual_color[0], pd.visual_color[1], pd.visual_color[2], pd.visual_color[3]};
+        const ProjectileVisualKind vk = projectile_visual_kind_from_id(pd.visual_kind);
+        renderer_.submit_projectile({proj.pos, pd.visual_radius, col, true, vk, proj.vel.x >= 0.0f, 0.0f});
     }
 
     vfx_.submit(renderer_);

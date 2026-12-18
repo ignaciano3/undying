@@ -27,6 +27,7 @@ public:
     const WeaponDef* find_weapon(std::string_view id) const noexcept;
     const SoldierDef* find_soldier(std::string_view id) const noexcept;
     const EnemyDef* find_enemy(std::string_view id) const noexcept;
+    const ProjectileDef* find_projectile(std::string_view id) const noexcept;
     const MapDef* find_map(std::string_view id) const noexcept;
     const ChunkDef* find_chunk(std::string_view id) const noexcept;
     const DifficultyPreset& difficulty_preset(std::size_t index) const noexcept;
@@ -41,6 +42,7 @@ public:
     const std::vector<WeaponDef>& weapons() const noexcept { return weapons_; }
     const std::vector<SoldierDef>& soldiers() const noexcept { return soldiers_; }
     const std::vector<EnemyDef>& enemies() const noexcept { return enemies_; }
+    const std::vector<ProjectileDef>& projectiles() const noexcept { return projectiles_; }
     const std::vector<MapDef>& maps() const noexcept { return maps_; }
     const std::vector<ChunkDef>& chunks() const noexcept { return chunks_; }
 
@@ -55,6 +57,7 @@ private:
     void load_weapons(const std::filesystem::path& dir);
     void load_soldiers(const std::filesystem::path& dir);
     void load_enemies(const std::filesystem::path& dir);
+    void load_projectiles(const std::filesystem::path& dir);
     void load_maps(const std::filesystem::path& dir);
     void load_chunks(const std::filesystem::path& dir);
     void validate_references() const;
@@ -67,12 +70,14 @@ private:
     std::vector<WeaponDef> weapons_;
     std::vector<SoldierDef> soldiers_;
     std::vector<EnemyDef> enemies_;
+    std::vector<ProjectileDef> projectiles_;
     std::vector<MapDef> maps_;
     std::vector<ChunkDef> chunks_;
 
     std::unordered_map<std::string, std::size_t> weapon_index_;
     std::unordered_map<std::string, std::size_t> soldier_index_;
     std::unordered_map<std::string, std::size_t> enemy_index_;
+    std::unordered_map<std::string, std::size_t> projectile_index_;
     std::unordered_map<std::string, std::size_t> map_index_;
     std::unordered_map<std::string, std::size_t> chunk_index_;
 

@@ -22,6 +22,15 @@ inline float enemy_param(const EnemyDef& def, const char* key, float fallback) n
     return fallback;
 }
 
+/// Returns the configured projectile definition for `kind`, or a safe default if missing.
+inline const ProjectileDef& projectile_def_for(const ContentRegistry& registry, net::NetProjectileKind kind) noexcept {
+    static const ProjectileDef kFallback{};
+    if (const auto* def = registry.find_projectile(net::net_projectile_id(kind))) {
+        return *def;
+    }
+    return kFallback;
+}
+
 /// Per-actor mutable AI and navigation state owned by `SimActor` and updated by AI controllers.
 struct ActorAIState {
     float patrol_origin_x = 0.0f;

@@ -1,0 +1,24 @@
+id: smoke_grenade
+display_name: Smoke Grenade
+
+# Authoritative gameplay
+damage: 0.0
+blast_radius_x: 185.0
+blast_radius_y: 75.0
+hazard_duration_sec: 8.0
+hazard_dps: 0.0
+
+# Throw ballistics (charge 0..1 interpolates speed)
+spawn_offset_x: 24.0
+spawn_height_z: 68.0
+throw_speed_x_min: 240.0
+throw_speed_x_max: 700.0
+throw_speed_z_min: 360.0
+throw_speed_z_max: 580.0
+
+# Presentation
+visual_kind: smoke_grenade
+visual_radius: 7.5
+visual_color: [185, 205, 225, 255]
+visual_rotates: true
+visual_rotation_deg_per_sec: 360.0

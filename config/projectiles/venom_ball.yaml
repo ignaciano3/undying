@@ -1,0 +1,20 @@
+id: venom_ball
+display_name: Venom Ball
+
+# Authoritative gameplay (scaled by the spitting enemy's damage multiplier)
+damage: 7.0
+blast_radius_x: 68.0
+blast_radius_y: 34.0
+hazard_duration_sec: 6.0
+hazard_dps: 12.0
+
+# Spit ballistics
+spawn_height_z: 60.0
+launch_velocity_z: 340.0
+
+# Presentation
+visual_kind: venom_ball
+visual_radius: 8.5
+visual_color: [85, 250, 95, 255]
+visual_rotates: false
+visual_rotation_deg_per_sec: 0.0

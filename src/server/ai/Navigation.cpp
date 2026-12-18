@@ -181,26 +181,36 @@ void compute_steering(const MapDef& map, const SimActor& actor, ActorAIState& na
     out_my = my;
 }
 
-float estimate_grenade_distance(float charge_ratio) noexcept {
+float estimate_grenade_distance(float charge_ratio, const ProjectileDef& projectile) noexcept {
     const float c = std::clamp(charge_ratio, 0.0f, 1.0f);
-    const float vx = 240.0f + c * 460.0f;
-    const float vz = 360.0f + c * 220.0f;
-    const float t = (vz + std::sqrt(vz * vz + 2.0f * kGravityZ * 68.0f)) / kGravityZ;
-    return 24.0f + vx * t;
+    const float vx = projectile.throw_speed_x_min + c * (projectile.throw_speed_x_max - projectile.throw_speed_x_min);
+    const float vz = projectile.throw_speed_z_min + c * (projectile.throw_speed_z_max - projectile.throw_speed_z_min);
+    const float t = (vz + std::sqrt(vz * vz + 2.0f * kGravityZ * projectile.spawn_height_z)) / kGravityZ;
+    return projectile.spawn_offset_x + vx * t;
 }
 
-float solve_grenade_charge_for_distance(float target_abs_dx) noexcept {
+float estimate_grenade_distance(float charge_ratio) noexcept {
+    static const ProjectileDef kDefaultThrown{};
+    return estimate_grenade_distance(charge_ratio, kDefaultThrown);
+}
+
+float solve_grenade_charge_for_distance(float target_abs_dx, const ProjectileDef& projectile) noexcept {
     float lo = 0.0f;
     float hi = 1.0f;
     for (int i = 0; i < 8; ++i) {
         const float mid = 0.5f * (lo + hi);
-        if (estimate_grenade_distance(mid) < target_abs_dx) {
+        if (estimate_grenade_distance(mid, projectile) < target_abs_dx) {
             lo = mid;
         } else {
             hi = mid;
         }
     }
     return 0.5f * (lo + hi);
+}
+
+float solve_grenade_charge_for_distance(float target_abs_dx) noexcept {
+    static const ProjectileDef kDefaultThrown{};
+    return solve_grenade_charge_for_distance(target_abs_dx, kDefaultThrown);
 }
 
 } // namespace undying::server::ai

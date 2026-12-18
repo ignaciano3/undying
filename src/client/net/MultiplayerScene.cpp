@@ -523,26 +523,15 @@ void MultiplayerScene::render() {
     }
 
     for (const auto& [_, vp] : projectiles_) {
-        SDL_Color col{150, 220, 90, 255};
-        float rad = 7.0f;
-        ProjectileVisualKind vk = ProjectileVisualKind::FragGrenade;
-        float rot_deg = vp.age_sec * 360.0f * (vp.facing_right ? 1.0f : -1.0f);
-        if (vp.state.kind == net::NetProjectileKind::AirstrikeBomb) {
-            col = {255, 110, 50, 255};
-            rad = 10.0f;
-            vk = ProjectileVisualKind::AirstrikeBomb;
-            rot_deg = 0.0f;
-        } else if (vp.state.kind == net::NetProjectileKind::SmokeGrenade) {
-            col = {185, 205, 225, 255};
-            rad = 7.5f;
-            vk = ProjectileVisualKind::SmokeGrenade;
-        } else if (vp.state.kind == net::NetProjectileKind::VenomBall) {
-            col = {85, 250, 95, 255};
-            rad = 8.5f;
-            vk = ProjectileVisualKind::VenomBall;
-            rot_deg = 0.0f;
-        }
-        renderer_.submit_projectile({vp.visual_pos, rad, col, true, vk, vp.facing_right, rot_deg});
+        const ProjectileDef* pdef = registry_.find_projectile(net::net_projectile_id(vp.state.kind));
+        const ProjectileDef fallback{};
+        const ProjectileDef& pd = pdef ? *pdef : fallback;
+        const SDL_Color col{pd.visual_color[0], pd.visual_color[1], pd.visual_color[2], pd.visual_color[3]};
+        const ProjectileVisualKind vk = projectile_visual_kind_from_id(pd.visual_kind);
+        const float rot_deg = pd.visual_rotates
+                                  ? vp.age_sec * pd.visual_rotation_deg_per_sec * (vp.facing_right ? 1.0f : -1.0f)
+                                  : 0.0f;
+        renderer_.submit_projectile({vp.visual_pos, pd.visual_radius, col, true, vk, vp.facing_right, rot_deg});
     }
 
     vfx_.submit(renderer_);
