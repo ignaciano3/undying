@@ -22,7 +22,7 @@ struct Camera25D {
     float desired_y_for(float target_y) const noexcept;
     void follow(float target_x, float dt);
     void follow(float target_x, float target_y, float dt);
-    void add_trauma(float amount);
+    void add_trauma(float amount, float max_trauma = 1.0f);
     void update_shake(float dt);
 };
 

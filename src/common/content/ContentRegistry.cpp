@@ -277,7 +277,12 @@ void ContentRegistry::load_enemies(const std::filesystem::path& dir) {
         e.display_name = read_or<std::string>(root, "display_name", e.id);
         e.sprite_dir = read_required_string(root, "sprite_dir", file);
         e.behavior_profile = read_or<std::string>(root, "behavior_profile", "melee_chaser");
-        e.is_special = read_or<bool>(root, "is_special", e.is_special);
+        const std::string raw_category = read_or<std::string>(root, "category", "normal");
+        const auto parsed_category = parse_enemy_category(raw_category);
+        if (!parsed_category) {
+            throw std::runtime_error("Unknown enemy category '" + raw_category + "' in " + file.string());
+        }
+        e.category = *parsed_category;
         e.max_health = read_or<float>(root, "max_health", e.max_health);
         e.walk_speed = read_or<float>(root, "walk_speed", e.walk_speed);
         e.run_speed = read_or<float>(root, "run_speed", e.run_speed);
@@ -409,7 +414,7 @@ void ContentRegistry::compute_manifest_hash() {
         fnv1a_mix(hash, "S:" + s.id + ":" + s.primary_weapon_id + ":" + s.signature_skill_id);
     }
     for (const auto& e : enemies_) {
-        fnv1a_mix(hash, "E:" + e.id + ":" + e.behavior_profile);
+        fnv1a_mix(hash, "E:" + e.id + ":" + e.behavior_profile + ":" + std::string(enemy_category_name(e.category)));
     }
     for (const auto& m : maps_) {
         fnv1a_mix(hash, "M:" + m.id);

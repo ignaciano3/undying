@@ -2,7 +2,7 @@ id: zombie
 display_name: Common Infected
 sprite_dir: media/characters/Zombie
 behavior_profile: melee_chaser
-is_special: false
+category: normal
 max_health: 55.0
 walk_speed: 85.0
 run_speed: 170.0

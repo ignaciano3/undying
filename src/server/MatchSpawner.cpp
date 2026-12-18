@@ -14,19 +14,20 @@ struct InitialPickup {
 };
 
 void plan_initial_enemies(net::GameMode mode, const MapDef& map, std::uint32_t seed, const DifficultyPreset& preset,
-                          const ThreatDef& threat, int players, const std::vector<const EnemyDef*>& commons,
-                          const std::vector<const EnemyDef*>& specials, std::vector<InitialEnemySpawn>& out) {
+                          const ThreatDef& threat, int players, const std::vector<const EnemyDef*>& normals,
+                          const std::vector<const EnemyDef*>& uncommons, const std::vector<const EnemyDef*>& rares,
+                          std::vector<InitialEnemySpawn>& out) {
     const float first_enemy_x = 1050.0f;
     const float usable_span = std::max(600.0f, map.width - first_enemy_x - 220.0f);
     const float count_scale = preset.spawn_count_mult * threat.spawn_mult;
 
     if (mode == net::GameMode::Survival) {
-        const std::size_t initial_commons =
+        const std::size_t initial_normals =
             static_cast<std::size_t>(std::max(1L, std::lround((5 + 2 * players) * count_scale)));
-        for (std::size_t i = 0; i < initial_commons; ++i) {
+        for (std::size_t i = 0; i < initial_normals; ++i) {
             const float x = first_enemy_x + static_cast<float>(i) * 260.0f;
             const float y = enemy_spawn_y(map, static_cast<float>(((i + seed) * 37) % 100) / 100.0f);
-            out.push_back({commons[i % commons.size()]->id, Vec3{x, y, 0.0f}});
+            out.push_back({normals[i % normals.size()]->id, Vec3{x, y, 0.0f}});
         }
         return;
     }
@@ -34,10 +35,18 @@ void plan_initial_enemies(net::GameMode mode, const MapDef& map, std::uint32_t s
     const int raw_total = ((mode == net::GameMode::Campaign) ? 34 : 30) + 6 * players;
     const std::size_t total_enemies = static_cast<std::size_t>(std::min(80L, std::lround(raw_total * count_scale)));
     const EnemyDef* witch_def = nullptr;
-    for (const EnemyDef* s : specials) {
-        if (s->behavior_profile == "scream_summoner") {
-            witch_def = s;
+    for (const EnemyDef* r : rares) {
+        if (r->behavior_profile == "scream_summoner") {
+            witch_def = r;
             break;
+        }
+    }
+    if (!witch_def) {
+        for (const EnemyDef* u : uncommons) {
+            if (u->behavior_profile == "scream_summoner") {
+                witch_def = u;
+                break;
+            }
         }
     }
     const float intro = preset.special_intro_progress;
@@ -50,6 +59,9 @@ void plan_initial_enemies(net::GameMode mode, const MapDef& map, std::uint32_t s
         return progress >= gate;
     };
     bool witch_placed = false;
+    std::size_t special_slot = 0;
+    std::size_t uncommon_cursor = 0;
+    std::size_t rare_cursor = 0;
 
     for (std::size_t i = 0; i < total_enemies; ++i) {
         const float progress =
@@ -57,21 +69,34 @@ void plan_initial_enemies(net::GameMode mode, const MapDef& map, std::uint32_t s
         const float x = first_enemy_x + progress * usable_span;
         const float y = enemy_spawn_y(map, static_cast<float>(((i + seed) * 37) % 100) / 100.0f);
 
-        const EnemyDef* chosen = commons[i % commons.size()];
+        const EnemyDef* chosen = normals[i % normals.size()];
         if (witch_def && !witch_placed && i == guaranteed_witch_idx) {
             chosen = witch_def;
             witch_placed = true;
-        } else if (!specials.empty() && tier_allowed(progress, 0) && (i % 3 == 2)) {
-            std::size_t max_idx = specials.size();
-            if (!tier_allowed(progress, 1)) {
-                max_idx = std::min<std::size_t>(1, specials.size());
-            } else if (!tier_allowed(progress, 2)) {
-                max_idx = std::min<std::size_t>(3, specials.size());
+            if (tier_allowed(progress, 0) && (i % 3 == 2)) {
+                ++special_slot;
             }
-            chosen = specials[(i / 3) % max_idx];
-            if (chosen == witch_def) {
-                witch_placed = true;
+        } else if ((!uncommons.empty() || !rares.empty()) && tier_allowed(progress, 0) && (i % 3 == 2)) {
+            std::vector<const EnemyDef*> eligible_rares;
+            if (tier_allowed(progress, 2)) {
+                eligible_rares = rares;
+            } else if (tier_allowed(progress, 1)) {
+                for (const EnemyDef* r : rares) {
+                    if (r->director_cost <= 5) {
+                        eligible_rares.push_back(r);
+                    }
+                }
             }
+
+            if (!eligible_rares.empty() && (uncommons.empty() || (special_slot % 4 == 3))) {
+                chosen = eligible_rares[rare_cursor++ % eligible_rares.size()];
+                if (chosen == witch_def) {
+                    witch_placed = true;
+                }
+            } else if (!uncommons.empty()) {
+                chosen = uncommons[uncommon_cursor++ % uncommons.size()];
+            }
+            ++special_slot;
         }
         out.push_back({chosen->id, Vec3{x, y, 0.0f}});
     }
@@ -190,27 +215,43 @@ InitialSpawnPlan build_initial_spawn_plan(net::GameMode mode, const MapDef& map,
                                           float initial_pickup_delay_sec, float pickup_stagger_sec) {
     InitialSpawnPlan plan;
 
-    // Separate common infected vs special infected sorted by director_cost
-    std::vector<const EnemyDef*> commons;
-    std::vector<const EnemyDef*> specials;
+    // Partition enemies by category (normal / uncommon / rare), sorting special tiers by cost then id
+    std::vector<const EnemyDef*> normals;
+    std::vector<const EnemyDef*> uncommons;
+    std::vector<const EnemyDef*> rares;
     for (const auto& e : registry.enemies()) {
-        if (e.is_special) {
-            specials.push_back(&e);
-        } else {
-            commons.push_back(&e);
+        switch (e.category) {
+            case EnemyCategory::Normal:
+                normals.push_back(&e);
+                break;
+            case EnemyCategory::Uncommon:
+                uncommons.push_back(&e);
+                break;
+            case EnemyCategory::Rare:
+                rares.push_back(&e);
+                break;
+            case EnemyCategory::Boss:
+                // Boss enemies are reserved for future boss encounters and excluded from standard initial pools.
+                break;
         }
     }
-    std::sort(specials.begin(), specials.end(),
-              [](const EnemyDef* a, const EnemyDef* b) { return a->director_cost < b->director_cost; });
-    if (commons.empty() && !registry.enemies().empty()) {
-        commons.push_back(&registry.enemies().front());
+    auto by_cost_then_id = [](const EnemyDef* a, const EnemyDef* b) {
+        if (a->director_cost != b->director_cost) {
+            return a->director_cost < b->director_cost;
+        }
+        return a->id < b->id;
+    };
+    std::sort(uncommons.begin(), uncommons.end(), by_cost_then_id);
+    std::sort(rares.begin(), rares.end(), by_cost_then_id);
+    if (normals.empty() && !registry.enemies().empty()) {
+        normals.push_back(&registry.enemies().front());
     }
-    if (commons.empty()) {
+    if (normals.empty()) {
         return plan;
     }
 
     const int players = std::max(1, player_count);
-    plan_initial_enemies(mode, map, seed, preset, threat, players, commons, specials, plan.enemies);
+    plan_initial_enemies(mode, map, seed, preset, threat, players, normals, uncommons, rares, plan.enemies);
 
     std::vector<InitialPickup> initial_pickups = plan_initial_pickups(mode, map, campaign_loot_anchors);
     thin_and_guarantee_pickups(mode, preset, threat, initial_pickups);

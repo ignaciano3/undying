@@ -342,11 +342,16 @@ void draw_inspector_window(const ContentRegistry& registry, Renderer25D& rendere
 
         if (!registry.enemies().empty()) {
             state.cheat_enemy_idx = std::clamp(state.cheat_enemy_idx, 0, static_cast<int>(registry.enemies().size()) - 1);
+            auto enemy_label = [](const EnemyDef& e) {
+                return e.display_name + " (" + std::string(enemy_category_name(e.category)) + ")";
+            };
             const auto& cur_e = registry.enemies()[static_cast<std::size_t>(state.cheat_enemy_idx)];
-            ImGui::SetNextItemWidth(160.0f);
-            if (ImGui::BeginCombo("##CheatEnemy", cur_e.display_name.c_str())) {
+            const std::string cur_label = enemy_label(cur_e);
+            ImGui::SetNextItemWidth(220.0f);
+            if (ImGui::BeginCombo("##CheatEnemy", cur_label.c_str())) {
                 for (std::size_t i = 0; i < registry.enemies().size(); ++i) {
-                    if (ImGui::Selectable(registry.enemies()[i].display_name.c_str(),
+                    const std::string item_label = enemy_label(registry.enemies()[i]);
+                    if (ImGui::Selectable(item_label.c_str(),
                                           static_cast<int>(i) == state.cheat_enemy_idx)) {
                         state.cheat_enemy_idx = static_cast<int>(i);
                     }

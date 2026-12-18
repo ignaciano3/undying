@@ -7,6 +7,11 @@ add_executable(undying_tests
     test_campaign_and_persistence.cpp
     test_bots_pause_pickups.cpp
     test_ai_decoupling.cpp
+    ../src/client/render/Camera25D.cpp
+)
+
+target_include_directories(undying_tests PRIVATE
+    "${CMAKE_SOURCE_DIR}/src/client"
 )
 
 target_link_libraries(undying_tests

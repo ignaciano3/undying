@@ -60,6 +60,9 @@ void MultiplayerScene::enter_match(const net::LobbyStateMsg& lobby) {
         camera_.circular_wrap = active_map_.circular_wrap;
         camera_.x = 0.0f;
         camera_.y = 0.0f;
+        camera_.trauma = 0.0f;
+        camera_.shake_offset_x = 0.0f;
+        camera_.shake_offset_y = 0.0f;
 
         obstacles_ = load_map_obstacles(active_map_, textures_);
         audio_.play_playlist(active_map_.music_calm_playlist_id);
@@ -190,6 +193,19 @@ void MultiplayerScene::ingest_snapshot(const net::WorldSnapshotMsg& snap) {
 }
 
 void MultiplayerScene::ingest_combat_events() {
+    float gunfire_trauma = 0.0f;
+    float gunfire_cap = 0.0f;
+    float heavy_trauma = 0.0f;
+    float heavy_cap = 0.0f;
+    auto push_gunfire_trauma = [&](float amount, float cap) {
+        gunfire_trauma = std::max(gunfire_trauma, amount);
+        gunfire_cap = std::max(gunfire_cap, cap);
+    };
+    auto push_heavy_trauma = [&](float amount, float cap) {
+        heavy_trauma = std::max(heavy_trauma, amount);
+        heavy_cap = std::max(heavy_cap, cap);
+    };
+
     for (const auto& ev : net_.drain_combat_events()) {
         switch (ev.kind) {
             case net::CombatEventKind::Shot: {
@@ -199,7 +215,7 @@ void MultiplayerScene::ingest_combat_events() {
                 vfx_.add_glow({ev.pos, 54.0f, SDL_Color{255, 215, 110, 235}, 0.07f, 0.07f});
                 vfx_.add_tracer({ev.pos, Vec3{ev.target_x, ev.pos.y, ev.pos.z},
                                  piercing ? SDL_Color{150, 235, 255, 235} : SDL_Color{255, 230, 145, 220}, 0.07f});
-                camera_.add_trauma(piercing ? 0.22f : 0.10f);
+                push_gunfire_trauma(piercing ? 0.16f : 0.07f, piercing ? 0.32f : 0.24f);
                 if (piercing) audio_.play_sfx("shot_sniper", 0.92f);
                 else if (sidearm) audio_.play_sfx("shot_pistol", 0.72f);
                 else if (rapid_smg) audio_.play_sfx("shot_smg", 0.62f);
@@ -212,7 +228,7 @@ void MultiplayerScene::ingest_combat_events() {
                 vfx_.add_glow({ev.pos, ev.radius > 1.0f ? ev.radius : (headshot ? 54.0f : 36.0f), col,
                                headshot ? 0.16f : 0.09f, headshot ? 0.16f : 0.09f});
                 if (headshot) {
-                    camera_.add_trauma(0.14f);
+                    push_gunfire_trauma(0.06f, 0.28f);
                     audio_.play_sfx("headshot", 0.88f);
                 } else {
                     audio_.play_sfx("hit", 0.52f);
@@ -220,7 +236,7 @@ void MultiplayerScene::ingest_combat_events() {
                 break;
             }
             case net::CombatEventKind::Shove:
-                camera_.add_trauma(0.14f);
+                push_gunfire_trauma(0.10f, 0.26f);
                 audio_.play_sfx("shove", 0.85f);
                 for (auto& [_, ve] : entities_) {
                     if (ve.state.kind == net::NetEntityKind::Soldier &&
@@ -234,7 +250,13 @@ void MultiplayerScene::ingest_combat_events() {
                 const bool is_acid = (ev.flags == 2);
                 const SDL_Color col = is_acid ? SDL_Color{85, 245, 95, 240} : SDL_Color{255, 165, 55, 255};
                 vfx_.add_glow({ev.pos, ev.radius * 0.95f, col, 0.28f, 0.28f});
-                camera_.add_trauma(is_acid ? 0.16f : ((ev.flags & 1U) != 0 ? 0.55f : 0.45f));
+                if (is_acid) {
+                    push_heavy_trauma(0.14f, 0.35f);
+                } else if ((ev.flags & 1U) != 0) {
+                    push_heavy_trauma(0.45f, 0.78f);
+                } else {
+                    push_heavy_trauma(0.38f, 0.72f);
+                }
                 audio_.play_sfx(is_acid ? "venom_spit" : "explosion", is_acid ? 0.80f : 0.95f);
                 break;
             }
@@ -244,7 +266,7 @@ void MultiplayerScene::ingest_combat_events() {
                 break;
             case net::CombatEventKind::WitchScream:
                 vfx_.add_glow({ev.pos, ev.radius, SDL_Color{255, 45, 70, 230}, 0.55f, 0.55f});
-                camera_.add_trauma(0.50f);
+                push_heavy_trauma(0.42f, 0.72f);
                 audio_.play_sfx("witch_scream", 1.0f);
                 break;
             case net::CombatEventKind::VenomSpray:
@@ -259,7 +281,7 @@ void MultiplayerScene::ingest_combat_events() {
             case net::CombatEventKind::Downed:
             case net::CombatEventKind::PinStart:
                 vfx_.add_glow({ev.pos, 64.0f, SDL_Color{255, 50, 50, 220}, 0.30f, 0.30f});
-                camera_.add_trauma(0.32f);
+                push_heavy_trauma(0.28f, 0.55f);
                 audio_.play_sfx("downed", 0.90f);
                 break;
             case net::CombatEventKind::Revived:
@@ -274,12 +296,19 @@ void MultiplayerScene::ingest_combat_events() {
                 break;
             case net::CombatEventKind::ExtractionStarted:
                 vfx_.add_glow({ev.pos, 220.0f, SDL_Color{90, 255, 160, 235}, 0.65f, 0.65f});
-                camera_.add_trauma(0.45f);
+                push_heavy_trauma(0.40f, 0.70f);
                 audio_.play_sfx("extraction", 0.95f);
                 break;
             default:
                 break;
         }
+    }
+
+    if (gunfire_trauma > 0.0f) {
+        camera_.add_trauma(gunfire_trauma, gunfire_cap);
+    }
+    if (heavy_trauma > 0.0f) {
+        camera_.add_trauma(heavy_trauma, heavy_cap);
     }
 }
 

@@ -41,13 +41,48 @@ TEST_CASE("ContentRegistry loads all modular YAML manifests deterministically", 
         REQUIRE(sidearm->max_reserve_ammo < 0); // Infinite reserve
     }
 
-    SECTION("All 5 infected archetypes are registered") {
+    SECTION("All 5 infected archetypes are registered with Normal/Uncommon/Rare categories") {
         REQUIRE(reg_a.enemies().size() == 5);
-        REQUIRE(reg_a.find_enemy("zombie") != nullptr);
-        REQUIRE(reg_a.find_enemy("jumper") != nullptr);
-        REQUIRE(reg_a.find_enemy("witch") != nullptr);
-        REQUIRE(reg_a.find_enemy("spear") != nullptr);
-        REQUIRE(reg_a.find_enemy("venom") != nullptr);
+        const auto* zombie = reg_a.find_enemy("zombie");
+        const auto* jumper = reg_a.find_enemy("jumper");
+        const auto* spear = reg_a.find_enemy("spear");
+        const auto* venom = reg_a.find_enemy("venom");
+        const auto* witch = reg_a.find_enemy("witch");
+        REQUIRE(zombie != nullptr);
+        REQUIRE(jumper != nullptr);
+        REQUIRE(spear != nullptr);
+        REQUIRE(venom != nullptr);
+        REQUIRE(witch != nullptr);
+
+        REQUIRE(zombie->category == EnemyCategory::Normal);
+        REQUIRE_FALSE(zombie->is_special());
+        REQUIRE_FALSE(zombie->is_boss());
+
+        REQUIRE(spear->category == EnemyCategory::Uncommon);
+        REQUIRE(spear->is_special());
+        REQUIRE_FALSE(spear->is_boss());
+        REQUIRE(jumper->category == EnemyCategory::Uncommon);
+        REQUIRE(jumper->is_special());
+        REQUIRE_FALSE(jumper->is_boss());
+
+        REQUIRE(venom->category == EnemyCategory::Rare);
+        REQUIRE(venom->is_special());
+        REQUIRE_FALSE(venom->is_boss());
+        REQUIRE(witch->category == EnemyCategory::Rare);
+        REQUIRE(witch->is_special());
+        REQUIRE_FALSE(witch->is_boss());
+
+        REQUIRE(parse_enemy_category("normal") == EnemyCategory::Normal);
+        REQUIRE(parse_enemy_category("uncommon") == EnemyCategory::Uncommon);
+        REQUIRE(parse_enemy_category("rare") == EnemyCategory::Rare);
+        REQUIRE(parse_enemy_category("boss") == EnemyCategory::Boss);
+        REQUIRE_FALSE(parse_enemy_category("unknown").has_value());
+        REQUIRE(enemy_category_name(EnemyCategory::Boss) == "boss");
+
+        EnemyDef future_boss;
+        future_boss.category = EnemyCategory::Boss;
+        REQUIRE(future_boss.is_special());
+        REQUIRE(future_boss.is_boss());
     }
 
     SECTION("Maps, chunks, music playlists, and referenced media assets load properly") {

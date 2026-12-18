@@ -455,7 +455,7 @@ DirectorTelemetry MatchRoom::collect_telemetry() const noexcept {
             }
         } else if (a.alive) {
             const EnemyDef* edef = registry_.find_enemy(a.def_id);
-            if (edef && edef->is_special) {
+            if (edef && edef->is_special()) {
                 ++t.active_specials;
             } else {
                 ++t.active_commons;

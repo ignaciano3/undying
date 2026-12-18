@@ -211,7 +211,8 @@ void SandboxScene::trigger_shoot() {
     player_.action_lock_timer = std::min(0.22f, active_weapon_->fire_cooldown_sec);
     player_.anim.play("Shot_1", false, 18.0f, true);
     audio_.play_sfx(active_weapon_->sfx_shot);
-    camera_.add_trauma(active_weapon_->pierces_targets ? 0.24f : 0.12f);
+    camera_.add_trauma(active_weapon_->pierces_targets ? 0.16f : 0.07f,
+                       active_weapon_->pierces_targets ? 0.32f : 0.24f);
 
     const float dir = player_.facing_right ? 1.0f : -1.0f;
     const Vec3 muzzle{player_.pos.x + dir * 56.0f, player_.pos.y, 64.0f};
@@ -318,7 +319,7 @@ void SandboxScene::trigger_shove() {
     shove_cooldown_ = gp.shove_cooldown_sec;
     player_.action_lock_timer = std::min(0.26f, gp.shove_cooldown_sec * 0.8f);
     player_.anim.play("Attack", false, 16.0f, true);
-    camera_.add_trauma(0.18f);
+    camera_.add_trauma(0.10f, 0.26f);
     audio_.play_sfx("shove", 0.85f);
 
     const float dir = player_.facing_right ? 1.0f : -1.0f;
@@ -352,7 +353,7 @@ void SandboxScene::trigger_grenade_or_airstrike(float charge_ratio) {
 
     if (active_soldier_->signature_skill_id == "airstrike") {
         skill_cooldown_ = 4.0f; // Fast sandbox cooldown for testing
-        camera_.add_trauma(0.35f);
+        camera_.add_trauma(0.28f, 0.50f);
         // Drop 6 ordnance shells across the visible street outside a safe radius around the player
         for (int i = 0; i < 6; ++i) {
             const float drop_x = camera_.x + 180.0f + static_cast<float>(i) * 300.0f;
@@ -389,7 +390,7 @@ void SandboxScene::trigger_grenade_or_airstrike(float charge_ratio) {
 }
 
 void SandboxScene::detonate_projectile(const ArcProjectile& proj) {
-    camera_.add_trauma(proj.is_airstrike ? 0.55f : 0.45f);
+    camera_.add_trauma(proj.is_airstrike ? 0.45f : 0.38f, proj.is_airstrike ? 0.78f : 0.72f);
     audio_.play_sfx("explosion", 0.95f);
     vfx_.add_glow({Vec3{proj.pos.x, proj.pos.y, 26.0f}, proj.blast_rx * 0.95f,
                    SDL_Color{255, 165, 55, 255}, 0.28f, 0.28f});

@@ -36,16 +36,24 @@ void Camera25D::follow(float target_x, float target_y, float dt) {
     y += (desired_y - y) * ty;
 }
 
-void Camera25D::add_trauma(float amount) {
-    trauma = std::clamp(trauma + amount, 0.0f, 1.0f);
+void Camera25D::add_trauma(float amount, float max_trauma) {
+    if (amount <= 0.0f) {
+        return;
+    }
+    const float cap = std::clamp(max_trauma, 0.0f, 1.0f);
+    if (cap <= 0.0f || trauma >= cap) {
+        return;
+    }
+    const float headroom_ratio = (cap - trauma) / cap;
+    trauma = std::min(cap, trauma + amount * headroom_ratio);
 }
 
 void Camera25D::update_shake(float dt) {
     shake_time += dt;
-    trauma = std::max(0.0f, trauma - dt * 2.1f);
+    trauma = std::max(0.0f, trauma - dt * 2.6f);
     const float shake = trauma * trauma;
-    shake_offset_x = std::sin(shake_time * 53.0f) * 26.0f * shake;
-    shake_offset_y = std::cos(shake_time * 47.0f) * 18.0f * shake;
+    shake_offset_x = std::sin(shake_time * 53.0f) * 18.0f * shake;
+    shake_offset_y = std::cos(shake_time * 47.0f) * 12.0f * shake;
 }
 
 } // namespace undying::client

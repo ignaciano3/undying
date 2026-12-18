@@ -2,7 +2,7 @@ id: witch
 display_name: Witch
 sprite_dir: media/characters/Witch
 behavior_profile: scream_summoner
-is_special: true
+category: rare
 max_health: 160.0
 walk_speed: 75.0
 run_speed: 245.0

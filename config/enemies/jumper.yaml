@@ -2,7 +2,7 @@ id: jumper
 display_name: Jumper
 sprite_dir: media/characters/Jumper
 behavior_profile: leap_pinner
-is_special: true
+category: uncommon
 max_health: 115.0
 walk_speed: 120.0
 run_speed: 245.0

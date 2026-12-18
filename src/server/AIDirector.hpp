@@ -49,7 +49,6 @@ public:
 private:
     std::string pick_common_id();
     std::string pick_unlocked_special_id(float elapsed_sec);
-    int max_unlocked_special_cost(float elapsed_sec) const noexcept;
     bool choose_right_edge(float squad_x, bool allow_flank);
     void compute_survival_multipliers(float elapsed_sec, float& hp_mult, float& speed_mult, float& dmg_mult) const;
 
@@ -68,7 +67,9 @@ private:
     bool guaranteed_witch_spawned_ = false;
 
     std::vector<std::string> common_ids_;
-    std::vector<std::pair<std::string, int>> special_pool_; // (enemy_id, director_cost) sorted by cost
+    std::vector<std::pair<std::string, int>> uncommon_pool_; // (enemy_id, director_cost) sorted by cost
+    std::vector<std::pair<std::string, int>> rare_pool_;     // (enemy_id, director_cost) sorted by cost
+    std::vector<std::pair<std::string, int>> boss_pool_;     // (enemy_id, director_cost) reserved for boss encounters
     std::string witch_id_;
 };
 

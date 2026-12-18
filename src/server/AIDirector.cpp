@@ -19,17 +19,33 @@ AIDirector::AIDirector(net::GameMode mode, std::uint32_t seed, const ContentRegi
     : mode_(mode), registry_(registry), preset_(registry.difficulty_preset(static_cast<std::size_t>(difficulty))),
       threat_(threat), rng_(seed == 0 ? 1337U : seed) {
     for (const auto& e : registry_.enemies()) {
-        if (e.is_special) {
-            special_pool_.emplace_back(e.id, e.director_cost);
-            if (e.behavior_profile == "scream_summoner" && witch_id_.empty()) {
-                witch_id_ = e.id;
-            }
-        } else {
-            common_ids_.push_back(e.id);
+        switch (e.category) {
+            case EnemyCategory::Normal:
+                common_ids_.push_back(e.id);
+                break;
+            case EnemyCategory::Uncommon:
+                uncommon_pool_.emplace_back(e.id, e.director_cost);
+                break;
+            case EnemyCategory::Rare:
+                rare_pool_.emplace_back(e.id, e.director_cost);
+                break;
+            case EnemyCategory::Boss:
+                boss_pool_.emplace_back(e.id, e.director_cost);
+                break;
+        }
+        if (e.is_special() && e.behavior_profile == "scream_summoner" && witch_id_.empty()) {
+            witch_id_ = e.id;
         }
     }
-    std::sort(special_pool_.begin(), special_pool_.end(),
-              [](const auto& a, const auto& b) { return a.second < b.second; });
+    auto by_cost_then_id = [](const auto& a, const auto& b) {
+        if (a.second != b.second) {
+            return a.second < b.second;
+        }
+        return a.first < b.first;
+    };
+    std::sort(uncommon_pool_.begin(), uncommon_pool_.end(), by_cost_then_id);
+    std::sort(rare_pool_.begin(), rare_pool_.end(), by_cost_then_id);
+    std::sort(boss_pool_.begin(), boss_pool_.end(), by_cost_then_id);
 
     if (common_ids_.empty() && !registry_.enemies().empty()) {
         common_ids_.push_back(registry_.enemies().front().id);
@@ -48,19 +64,6 @@ int AIDirector::max_specials_for(int players) const noexcept {
     return std::clamp(raw, 1, 8);
 }
 
-int AIDirector::max_unlocked_special_cost(float elapsed_sec) const noexcept {
-    if (elapsed_sec < preset_.special_unlock_sec[0]) {
-        return 0; // Common infected only
-    }
-    if (elapsed_sec < preset_.special_unlock_sec[1]) {
-        return 4;
-    }
-    if (elapsed_sec < preset_.special_unlock_sec[2]) {
-        return 5;
-    }
-    return 100; // All registered special infected unlocked
-}
-
 std::string AIDirector::pick_common_id() {
     if (common_ids_.empty()) {
         return "";
@@ -70,22 +73,47 @@ std::string AIDirector::pick_common_id() {
 }
 
 std::string AIDirector::pick_unlocked_special_id(float elapsed_sec) {
-    const int max_cost = max_unlocked_special_cost(elapsed_sec);
-    if (max_cost <= 0 || special_pool_.empty()) {
+    if (elapsed_sec < preset_.special_unlock_sec[0] || (uncommon_pool_.empty() && rare_pool_.empty())) {
         return "";
     }
 
-    std::vector<std::string_view> eligible;
-    for (const auto& [id, cost] : special_pool_) {
-        if (cost <= max_cost) {
-            eligible.push_back(id);
+    std::vector<std::string_view> eligible_uncommon;
+    eligible_uncommon.reserve(uncommon_pool_.size());
+    for (const auto& [id, cost] : uncommon_pool_) {
+        (void)cost;
+        eligible_uncommon.push_back(id);
+    }
+
+    std::vector<std::string_view> eligible_rare;
+    if (elapsed_sec >= preset_.special_unlock_sec[2]) {
+        eligible_rare.reserve(rare_pool_.size());
+        for (const auto& [id, cost] : rare_pool_) {
+            (void)cost;
+            eligible_rare.push_back(id);
+        }
+    } else if (elapsed_sec >= preset_.special_unlock_sec[1]) {
+        for (const auto& [id, cost] : rare_pool_) {
+            if (cost <= 5) {
+                eligible_rare.push_back(id);
+            }
         }
     }
-    if (eligible.empty()) {
+
+    const std::vector<std::string_view>* pool = nullptr;
+    if (!eligible_uncommon.empty() && !eligible_rare.empty()) {
+        // 3:1 Uncommon-to-Rare ratio (75% Uncommon, 25% Rare)
+        std::uniform_int_distribution<int> tier_roll(0, 3);
+        pool = (tier_roll(rng_) == 3) ? &eligible_rare : &eligible_uncommon;
+    } else if (!eligible_uncommon.empty()) {
+        pool = &eligible_uncommon;
+    } else if (!eligible_rare.empty()) {
+        pool = &eligible_rare;
+    } else {
         return "";
     }
-    std::uniform_int_distribution<std::size_t> dist(0, eligible.size() - 1);
-    return std::string(eligible[dist(rng_)]);
+
+    std::uniform_int_distribution<std::size_t> dist(0, pool->size() - 1);
+    return std::string((*pool)[dist(rng_)]);
 }
 
 bool AIDirector::choose_right_edge(float squad_x, bool allow_flank) {

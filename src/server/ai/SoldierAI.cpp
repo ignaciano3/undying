@@ -141,7 +141,7 @@ bool HeuristicSoldierAI::try_use_ability(const SimWorldView& world, const SimAct
                 if (ndx * ndx + ndy * ndy <= 1.0f) {
                     ++count;
                     const EnemyDef* edef = world.registry.find_enemy(e.def_id);
-                    if (edef && edef->is_special) {
+                    if (edef && edef->is_special()) {
                         special = true;
                     }
                 }

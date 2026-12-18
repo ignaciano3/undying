@@ -3,7 +3,10 @@
 
 #include "math/Projection25D.hpp"
 #include "math/Vec3.hpp"
+#include "render/Camera25D.hpp"
 #include "world/MapSpatial.hpp"
+
+#include <cmath>
 
 using namespace undying;
 
@@ -95,4 +98,40 @@ TEST_CASE("MapSpatial shared helpers handle wrapping, obstacle collision, and pr
     const Vec3 clear_up = find_clear_spawn(map, Vec3{500.0f, 520.0f, 0.0f}, 20.0f, 12.0f, 96.0f);
     REQUIRE_FALSE(collides_any_obstacle(map, FootprintBox{clear_up, 20.0f, 12.0f, 96.0f}));
     REQUIRE(clear_up.y < 520.0f);
+}
+
+TEST_CASE("Camera25D trauma caps gunfire barrage with diminishing returns and decays smoothly", "[client][camera]") {
+    undying::client::Camera25D cam;
+
+    // Diminishing returns: a second immediate call adds strictly less trauma than the first
+    cam.add_trauma(0.16f, 0.32f);
+    const float first_delta = cam.trauma;
+    REQUIRE(first_delta == Catch::Approx(0.16f));
+
+    cam.add_trauma(0.16f, 0.32f);
+    const float second_delta = cam.trauma - first_delta;
+    REQUIRE(second_delta > 0.0f);
+    REQUIRE(second_delta < first_delta);
+
+    // Sustained rapid gunfire barrage never exceeds the gunfire cap
+    for (int i = 0; i < 25; ++i) {
+        cam.add_trauma(0.16f, 0.32f);
+        REQUIRE(cam.trauma <= 0.32f + 1e-5f);
+        cam.update_shake(1.0f / 60.0f);
+        REQUIRE(std::abs(cam.shake_offset_x) <= 2.0f);
+        REQUIRE(std::abs(cam.shake_offset_y) <= 1.5f);
+    }
+
+    // Gunfire calls while a larger explosion shake is active neither increase nor lower trauma
+    cam.trauma = 0.65f;
+    cam.add_trauma(0.16f, 0.32f);
+    REQUIRE(cam.trauma == Catch::Approx(0.65f));
+
+    // Smooth decay back to zero
+    for (int i = 0; i < 60; ++i) {
+        cam.update_shake(1.0f / 60.0f);
+    }
+    REQUIRE(cam.trauma == Catch::Approx(0.0f));
+    REQUIRE(cam.shake_offset_x == Catch::Approx(0.0f));
+    REQUIRE(cam.shake_offset_y == Catch::Approx(0.0f));
 }

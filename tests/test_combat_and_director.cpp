@@ -101,7 +101,7 @@ TEST_CASE("AIDirector unlocks Specials progressively and spawns start on the lef
                 REQUIRE(e.pos.x > p1->pos.x + 500.0f); // Strictly ahead to the right
                 const auto* edef = registry.find_enemy_by_id(e.content_id);
                 REQUIRE(edef != nullptr);
-                REQUIRE_FALSE(edef->is_special); // Survival starts strictly with common zombies
+                REQUIRE_FALSE(edef->is_special()); // Survival starts strictly with common zombies
             }
         }
         REQUIRE(enemy_count > 0);
@@ -119,7 +119,7 @@ TEST_CASE("AIDirector unlocks Specials progressively and spawns start on the lef
             for (const auto& req : director.update(1.0f, tel)) {
                 const auto* edef = registry.find_enemy(req.enemy_id);
                 REQUIRE(edef != nullptr);
-                REQUIRE_FALSE(edef->is_special);
+                REQUIRE_FALSE(edef->is_special());
                 REQUIRE(req.from_right_edge);
             }
         }
@@ -130,7 +130,7 @@ TEST_CASE("AIDirector unlocks Specials progressively and spawns start on the lef
             tel.elapsed_sec = static_cast<float>(s);
             for (const auto& req : director.update(1.0f, tel)) {
                 const auto* edef = registry.find_enemy(req.enemy_id);
-                if (edef && edef->is_special) {
+                if (edef && edef->is_special()) {
                     saw_special = true;
                 }
             }
@@ -165,7 +165,7 @@ TEST_CASE("Difficulty drives director caps and special unlock timing", "[server]
                 tel.elapsed_sec = static_cast<float>(s);
                 for (const auto& req : director.update(1.0f, tel)) {
                     const auto* edef = registry.find_enemy(req.enemy_id);
-                    if (edef && edef->is_special) {
+                    if (edef && edef->is_special()) {
                         saw_special = true;
                     }
                 }
@@ -608,7 +608,7 @@ TEST_CASE("Normal 1p baseline roster parity and 4p Nightmare Sunset roster cap",
         for (const auto& e : nightmare.build_snapshot_for(1).entities) {
             if (e.kind != NetEntityKind::Enemy) continue;
             const auto* edef = registry.find_enemy_by_id(e.content_id);
-            if (edef && edef->is_special && edef->director_cost >= 5) ++high_tier_specials;
+            if (edef && edef->is_special() && edef->director_cost >= 5) ++high_tier_specials;
         }
         // Nightmare unlocks every special tier at progress 0 (Witch plus high-tier specials).
         REQUIRE(high_tier_specials >= 2);
@@ -691,4 +691,73 @@ TEST_CASE("MatchSpawner builds deterministic initial spawn plans and respects ro
         REQUIRE(plan_a.enemies[i].pos.y == Catch::Approx(plan_b.enemies[i].pos.y));
     }
     REQUIRE(plan_a.pending_pickups.front().spawn_at_sec == Catch::Approx(20.0f));
+}
+
+TEST_CASE("Uncommon zombies spawn more frequently than Rare zombies across AIDirector and MatchSpawner",
+          "[server][director][spawner]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+
+    SECTION("AIDirector spawns both Uncommon and Rare once unlocked, with Uncommon >= 2x Rare") {
+        AIDirector director(GameMode::Survival, 12345, registry, Difficulty::Normal, ThreatDef{});
+        DirectorTelemetry tel{};
+        tel.player_count = 4;
+        tel.avg_hp_ratio = 1.0f;
+
+        int normal_count = 0;
+        int uncommon_count = 0;
+        int rare_count = 0;
+        int boss_count = 0;
+
+        for (int s = 0; s < 1200; ++s) {
+            tel.elapsed_sec = static_cast<float>(s);
+            for (const auto& req : director.update(1.0f, tel)) {
+                const EnemyDef* edef = registry.find_enemy(req.enemy_id);
+                REQUIRE(edef != nullptr);
+                switch (edef->category) {
+                    case EnemyCategory::Normal: ++normal_count; break;
+                    case EnemyCategory::Uncommon: ++uncommon_count; break;
+                    case EnemyCategory::Rare: ++rare_count; break;
+                    case EnemyCategory::Boss: ++boss_count; break;
+                }
+            }
+        }
+
+        REQUIRE(normal_count > uncommon_count);
+        REQUIRE(uncommon_count > 0);
+        REQUIRE(rare_count > 0);
+        REQUIRE(boss_count == 0);
+        REQUIRE(uncommon_count >= rare_count * 2);
+    }
+
+    SECTION("MatchSpawner plans Normal > Uncommon > Rare with Uncommon >= 2x Rare") {
+        const MapDef* street = registry.find_map("war_street_arena");
+        REQUIRE(street != nullptr);
+
+        for (Difficulty diff : {Difficulty::Normal, Difficulty::Nightmare}) {
+            const auto& preset = registry.difficulty_preset(static_cast<std::size_t>(diff));
+            const auto plan = build_initial_spawn_plan(GameMode::ClearTheZone, *street, 777, registry, preset,
+                                                       street->threat, 4, {}, 20.0f, 6.0f);
+            int normal_count = 0;
+            int uncommon_count = 0;
+            int rare_count = 0;
+            int boss_count = 0;
+            for (const auto& spawn : plan.enemies) {
+                const EnemyDef* edef = registry.find_enemy(spawn.enemy_id);
+                REQUIRE(edef != nullptr);
+                switch (edef->category) {
+                    case EnemyCategory::Normal: ++normal_count; break;
+                    case EnemyCategory::Uncommon: ++uncommon_count; break;
+                    case EnemyCategory::Rare: ++rare_count; break;
+                    case EnemyCategory::Boss: ++boss_count; break;
+                }
+            }
+
+            REQUIRE(normal_count > uncommon_count);
+            REQUIRE(uncommon_count > 0);
+            REQUIRE(rare_count > 0);
+            REQUIRE(boss_count == 0);
+            REQUIRE(uncommon_count >= rare_count * 2);
+        }
+    }
 }

@@ -2,7 +2,9 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -51,13 +53,41 @@ struct SoldierDef {
     float skill_cooldown_sec = 0.0f;
 };
 
+enum class EnemyCategory : std::uint8_t {
+    Normal = 0,
+    Uncommon = 1,
+    Rare = 2,
+    Boss = 3,
+};
+
+constexpr std::string_view enemy_category_name(EnemyCategory category) noexcept {
+    switch (category) {
+        case EnemyCategory::Normal: return "normal";
+        case EnemyCategory::Uncommon: return "uncommon";
+        case EnemyCategory::Rare: return "rare";
+        case EnemyCategory::Boss: return "boss";
+    }
+    return "normal";
+}
+
+constexpr std::optional<EnemyCategory> parse_enemy_category(std::string_view raw) noexcept {
+    if (raw == "normal") return EnemyCategory::Normal;
+    if (raw == "uncommon") return EnemyCategory::Uncommon;
+    if (raw == "rare") return EnemyCategory::Rare;
+    if (raw == "boss") return EnemyCategory::Boss;
+    return std::nullopt;
+}
+
 struct EnemyDef {
     ContentId runtime_id = 0;
     std::string id;
     std::string display_name;
     std::string sprite_dir;
     std::string behavior_profile; // "melee_chaser", "leap_pinner", "scream_summoner", "frontal_guard_charger", "corrosive_spitter"
-    bool is_special = false;
+    EnemyCategory category = EnemyCategory::Normal;
+
+    constexpr bool is_special() const noexcept { return category != EnemyCategory::Normal; }
+    constexpr bool is_boss() const noexcept { return category == EnemyCategory::Boss; }
     float max_health = 60.0f;
     float walk_speed = 90.0f;
     float run_speed = 175.0f;
