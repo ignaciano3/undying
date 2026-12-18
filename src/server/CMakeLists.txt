@@ -2,6 +2,7 @@ add_library(undying_server_lib STATIC
     AIDirector.cpp
     LeaderboardStore.cpp
     MatchRoom.cpp
+    MatchSpawner.cpp
     GameServer.cpp
     ai/Navigation.cpp
     ai/SoldierAI.cpp

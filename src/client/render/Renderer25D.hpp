@@ -3,6 +3,7 @@
 #include "content/ContentTypes.hpp"
 #include "math/Projection25D.hpp"
 #include "math/Vec3.hpp"
+#include "render/Camera25D.hpp"
 #include "render/SpriteSheet.hpp"
 #include "render/TextureCache.hpp"
 
@@ -14,30 +15,6 @@
 #include <vector>
 
 namespace undying::client {
-
-inline constexpr float kVirtualWidth = 1920.0f;
-inline constexpr float kVirtualHeight = 1080.0f;
-
-struct Camera25D {
-    float x = 0.0f;
-    float y = 0.0f;
-    float map_width = 2880.0f;
-    float road_y_min = 760.0f;
-    float road_y_max = 1060.0f;
-    bool circular_wrap = false;
-    bool vertical_follow_enabled = true;
-
-    float trauma = 0.0f;
-    float shake_time = 0.0f;
-    float shake_offset_x = 0.0f;
-    float shake_offset_y = 0.0f;
-
-    float desired_y_for(float target_y) const noexcept;
-    void follow(float target_x, float dt);
-    void follow(float target_x, float target_y, float dt);
-    void add_trauma(float amount);
-    void update_shake(float dt);
-};
 
 struct SpriteDrawCmd {
     const SpriteClip* clip = nullptr;
@@ -211,7 +188,17 @@ private:
                          const ViewportTransform& vp) const;
     void draw_background_parallax(const ViewportTransform& vp) const;
     void draw_road_depth_vignette(const ViewportTransform& vp) const;
+    void draw_ground_obstacles(const ViewportTransform& vp);
+    void draw_acid_puddles(const ViewportTransform& vp) const;
+    void draw_beacons(const ViewportTransform& vp) const;
     void draw_ground_shadow(const Vec3& pos, float rx, float ry, const ViewportTransform& vp) const;
+    void draw_shadows(const ViewportTransform& vp) const;
+    void draw_pickup_item(const PickupDrawCmd& pk, const ViewportTransform& vp) const;
+    void draw_sprite_item(const SpriteDrawCmd& sp, const ViewportTransform& vp) const;
+    void draw_projectile_item(const ProjectileDrawCmd& proj, const ViewportTransform& vp) const;
+    void draw_sorted_world_objects(const ViewportTransform& vp) const;
+    void draw_tracers_and_glows(const ViewportTransform& vp) const;
+    void draw_smoke_clouds(const ViewportTransform& vp) const;
     void draw_particles(bool foreground, const ViewportTransform& vp) const;
     void draw_foreground_occluders(const ViewportTransform& vp) const;
     void draw_debug(const ViewportTransform& vp) const;

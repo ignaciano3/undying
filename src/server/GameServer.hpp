@@ -50,6 +50,17 @@ private:
     };
 
     void handle_packet(ENetPeer* peer, const std::uint8_t* data, std::size_t size);
+    void on_hello_req(ENetPeer* peer, ClientSession& sess, const std::uint8_t* data, std::size_t size);
+    void on_list_matches_req(ENetPeer* peer);
+    void on_create_match_req(ENetPeer* peer, ClientSession& sess, const std::uint8_t* data, std::size_t size);
+    void on_join_match_req(ENetPeer* peer, ClientSession& sess, const std::uint8_t* data, std::size_t size);
+    void on_leave_match_req(ClientSession& sess);
+    void on_lobby_update_req(ENetPeer* peer, ClientSession& sess, const std::uint8_t* data, std::size_t size);
+    void on_client_input_msg(ClientSession& sess, const std::uint8_t* data, std::size_t size);
+    void on_cheat_cmd_req(ENetPeer* peer, ClientSession& sess, const std::uint8_t* data, std::size_t size);
+    void on_lobby_bot_req(ENetPeer* peer, ClientSession& sess, const std::uint8_t* data, std::size_t size);
+    void on_pause_req(ENetPeer* peer, ClientSession& sess, const std::uint8_t* data, std::size_t size);
+
     void handle_disconnect(ENetPeer* peer);
     void remove_player_from_match(std::uint32_t match_id, std::uint32_t player_id);
 
@@ -61,6 +72,7 @@ private:
 
     ClientSession* find_session(ENetPeer* peer);
     ClientSession* find_session_by_player(std::uint32_t player_id);
+    MatchRoom* find_match(std::uint32_t match_id);
 
     const ContentRegistry& registry_;
     LeaderboardStore leaderboards_;

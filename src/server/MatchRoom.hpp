@@ -93,7 +93,6 @@ private:
         bool has_input = false;
     };
 
-    float enemy_spawn_y(float unit_frac) const noexcept;
     void move_actor_with_collisions(SimActor& actor, float dx, float dy, bool ignore_entities = false);
     void apply_soft_separation(float dt);
 

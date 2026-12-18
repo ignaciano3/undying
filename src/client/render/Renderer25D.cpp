@@ -19,49 +19,6 @@ float hash_unit(std::uint32_t x) noexcept {
 
 } // namespace
 
-float Camera25D::desired_y_for(float target_y) const noexcept {
-    if (!vertical_follow_enabled || road_y_max <= road_y_min) {
-        return 0.0f;
-    }
-    const float t = std::clamp((target_y - road_y_min) / (road_y_max - road_y_min), 0.0f, 1.0f);
-    const float min_cam_y = std::clamp(road_y_min - 840.0f, -110.0f, 0.0f);
-    const float max_cam_y = std::max(48.0f, road_y_max - 1012.0f);
-    return min_cam_y + (max_cam_y - min_cam_y) * t;
-}
-
-void Camera25D::follow(float target_x, float dt) {
-    float desired_x = target_x - kVirtualWidth * 0.5f;
-    if (!circular_wrap) {
-        const float max_cam_x = std::max(0.0f, map_width - kVirtualWidth);
-        desired_x = std::clamp(desired_x, 0.0f, max_cam_x);
-    }
-    const float t = 1.0f - std::exp(-7.5f * std::max(0.0f, dt));
-    x += (desired_x - x) * t;
-    if (!circular_wrap) {
-        const float max_cam_x = std::max(0.0f, map_width - kVirtualWidth);
-        x = std::clamp(x, 0.0f, max_cam_x);
-    }
-}
-
-void Camera25D::follow(float target_x, float target_y, float dt) {
-    follow(target_x, dt);
-    const float desired_y = desired_y_for(target_y);
-    const float ty = 1.0f - std::exp(-6.0f * std::max(0.0f, dt));
-    y += (desired_y - y) * ty;
-}
-
-void Camera25D::add_trauma(float amount) {
-    trauma = std::clamp(trauma + amount, 0.0f, 1.0f);
-}
-
-void Camera25D::update_shake(float dt) {
-    shake_time += dt;
-    trauma = std::max(0.0f, trauma - dt * 2.1f);
-    const float shake = trauma * trauma;
-    shake_offset_x = std::sin(shake_time * 53.0f) * 26.0f * shake;
-    shake_offset_y = std::cos(shake_time * 47.0f) * 18.0f * shake;
-}
-
 Renderer25D::Renderer25D(SDL_Renderer* renderer, TextureCache& cache)
     : renderer_(renderer), cache_(cache) {
     // Seed atmospheric dust (background) and drifting embers (foreground)
@@ -594,31 +551,16 @@ void Renderer25D::draw_health_bars(const ViewportTransform& vp) const {
     }
 }
 
-void Renderer25D::end_frame() {
-    const ViewportTransform vp = compute_viewport();
-
-    // Clip gameplay rendering cleanly to the 16:9 virtual viewport
-    const SDL_Rect clip_rect{
-        static_cast<int>(std::floor(vp.offset_x)),
-        static_cast<int>(std::floor(vp.offset_y)),
-        static_cast<int>(std::ceil(vp.width)),
-        static_cast<int>(std::ceil(vp.height))
-    };
-    SDL_SetRenderClipRect(renderer_, &clip_rect);
-
-    // 1. Background parallax + ambient far dust + horizon depth vignette
-    draw_background_parallax(vp);
-    draw_particles(false, vp);
-    draw_road_depth_vignette(vp);
-
-    // 2. Flat ground obstacles (craters, cracks) sorted by ground Y and sized to match their footprint
+void Renderer25D::draw_ground_obstacles(const ViewportTransform& vp) {
+    // Flat ground obstacles (craters, cracks) sorted by ground Y and sized to match their footprint
     std::sort(ground_obstacles_.begin(), ground_obstacles_.end(),
               [](const auto& a, const auto& b) { return a.world_pos.y < b.world_pos.y; });
     for (const auto& obs : ground_obstacles_) {
         const float ds = effective_scale(obs.world_pos.y);
         const float target_base_w = obs.half_w * 2.15f * ds;
         const float w = target_base_w / std::max(0.15f, obs.texture->base_width_ratio);
-        const float aspect = static_cast<float>(obs.texture->height) / static_cast<float>(std::max(1, obs.texture->width));
+        const float aspect =
+            static_cast<float>(obs.texture->height) / static_cast<float>(std::max(1, obs.texture->width));
         const float h = w * aspect;
         const SDL_FRect dst = virtual_to_window(
             (obs.world_pos.x - frame_camera_.x) - w * obs.texture->anchor_x,
@@ -626,8 +568,9 @@ void Renderer25D::end_frame() {
             w, h, vp);
         SDL_RenderTexture(renderer_, obs.texture->texture, nullptr, &dst);
     }
+}
 
-    // 2b. Ground acid puddles (drawn flat over road/craters, beneath shadows & actors)
+void Renderer25D::draw_acid_puddles(const ViewportTransform& vp) const {
     if (acid_puddle_tex_ && acid_puddle_tex_->texture) {
         SDL_SetTextureBlendMode(acid_puddle_tex_->texture, SDL_BLENDMODE_BLEND);
         for (const auto& hz : hazards_) {
@@ -658,8 +601,9 @@ void Renderer25D::end_frame() {
         SDL_SetTextureColorMod(ellipse->texture, 255, 255, 255);
         SDL_SetTextureAlphaMod(ellipse->texture, 255);
     }
+}
 
-    // 2c. Campaign extraction rescue beacons
+void Renderer25D::draw_beacons(const ViewportTransform& vp) const {
     for (const auto& b : beacons_) {
         const float vx = b.world_x - frame_camera_.x;
         const float road_vy = b.road_y - frame_camera_.y;
@@ -687,8 +631,198 @@ void Renderer25D::end_frame() {
             SDL_RenderTexture(renderer_, btex->texture, nullptr, &dst);
         }
     }
+}
 
-    // 3. Build unified Y-sorted draw list for vertical obstacles, pickups, sprites, and projectiles
+void Renderer25D::draw_shadows(const ViewportTransform& vp) const {
+    for (const auto& obs : vertical_obstacles_) {
+        draw_ground_shadow(Vec3{obs.world_pos.x, obs.world_pos.y + obs.half_d * 0.3f, 0.0f},
+                           obs.half_w * 1.15f, obs.half_d * 1.05f, vp);
+    }
+    for (const auto& pk : pickups_) {
+        draw_ground_shadow(pk.world_pos, 26.0f, 9.0f, vp);
+    }
+    for (const auto& sp : sprites_) {
+        if (sp.cast_shadow) {
+            draw_ground_shadow(sp.world_pos, sp.shadow_radius_x, sp.shadow_radius_y, vp);
+        }
+    }
+    for (const auto& proj : projectiles_) {
+        if (proj.cast_shadow) {
+            draw_ground_shadow(proj.world_pos, proj.radius * 1.4f, proj.radius * 0.55f, vp);
+        }
+    }
+}
+
+void Renderer25D::draw_pickup_item(const PickupDrawCmd& pk, const ViewportTransform& vp) const {
+    const float ds = effective_scale(pk.world_pos.y);
+    const ScreenPoint pt = project_world_to_virtual(pk.world_pos, frame_camera_.x, frame_camera_.y);
+    const std::size_t kind_idx = static_cast<std::size_t>(pk.kind);
+    const TextureEntry* tex = kind_idx < pickup_textures_.size() ? pickup_textures_[kind_idx] : nullptr;
+
+    if (tex && tex->texture && tex->width > 0 && tex->height > 0) {
+        float target_h = 48.0f * ds;
+        if (pk.kind == PickupVisualKind::Grenade) {
+            target_h = 54.0f * ds;
+        } else if (pk.kind == PickupVisualKind::Pills) {
+            target_h = 46.0f * ds;
+        }
+        const float aspect = static_cast<float>(tex->width) / static_cast<float>(tex->height);
+        const float draw_h = target_h;
+        const float draw_w = draw_h * aspect;
+        const SDL_FRect dst = virtual_to_window(
+            pt.x - draw_w * tex->anchor_x,
+            pt.y - draw_h + 4.0f * ds,
+            draw_w, draw_h, vp);
+
+        const float depth_t = depth_band_.normalized_depth(pk.world_pos.y);
+        const float depth_shade = depth_scaling_enabled_ ? (0.88f + 0.12f * depth_t) : 1.0f;
+        const auto shade = static_cast<std::uint8_t>(std::clamp(depth_shade * 255.0f, 0.0f, 255.0f));
+        SDL_SetTextureColorMod(tex->texture, shade, shade, shade);
+        SDL_RenderTexture(renderer_, tex->texture, nullptr, &dst);
+        SDL_SetTextureColorMod(tex->texture, 255, 255, 255);
+        return;
+    }
+
+    const float w = 48.0f * ds;
+    const float h = 36.0f * ds;
+    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+
+    if (pk.kind == PickupVisualKind::Medkit) {
+        // Red first-aid box with white cross
+        const SDL_FRect box = virtual_to_window(pt.x - w * 0.5f, pt.y - h, w, h, vp);
+        SDL_SetRenderDrawColor(renderer_, 205, 42, 52, 255);
+        SDL_RenderFillRect(renderer_, &box);
+        SDL_SetRenderDrawColor(renderer_, 255, 255, 255, 235);
+        SDL_RenderRect(renderer_, &box);
+        const SDL_FRect bar_h = virtual_to_window(pt.x - 11.0f * ds, pt.y - h * 0.5f - 3.5f * ds,
+                                                  22.0f * ds, 7.0f * ds, vp);
+        const SDL_FRect bar_v = virtual_to_window(pt.x - 3.5f * ds, pt.y - h * 0.5f - 11.0f * ds,
+                                                  7.0f * ds, 22.0f * ds, vp);
+        SDL_RenderFillRect(renderer_, &bar_h);
+        SDL_RenderFillRect(renderer_, &bar_v);
+    } else if (pk.kind == PickupVisualKind::Ammo) {
+        // Olive military ammo crate with lid + 3 golden brass bullet cartridges
+        const SDL_FRect box = virtual_to_window(pt.x - w * 0.5f, pt.y - h, w, h, vp);
+        SDL_SetRenderDrawColor(renderer_, 92, 82, 46, 255);
+        SDL_RenderFillRect(renderer_, &box);
+        const SDL_FRect lid = virtual_to_window(pt.x - w * 0.5f, pt.y - h, w, 7.0f * ds, vp);
+        SDL_SetRenderDrawColor(renderer_, 62, 54, 30, 255);
+        SDL_RenderFillRect(renderer_, &lid);
+        SDL_SetRenderDrawColor(renderer_, 240, 200, 80, 240);
+        SDL_RenderRect(renderer_, &box);
+        for (int b = -1; b <= 1; ++b) {
+            const float bx = pt.x + static_cast<float>(b) * 11.0f * ds;
+            const SDL_FRect casing = virtual_to_window(bx - 3.0f * ds, pt.y - 20.0f * ds, 6.0f * ds, 14.0f * ds, vp);
+            SDL_SetRenderDrawColor(renderer_, 245, 205, 70, 255);
+            SDL_RenderFillRect(renderer_, &casing);
+            const SDL_FRect tip = virtual_to_window(bx - 2.0f * ds, pt.y - 25.0f * ds, 4.0f * ds, 5.0f * ds, vp);
+            SDL_SetRenderDrawColor(renderer_, 215, 115, 45, 255);
+            SDL_RenderFillRect(renderer_, &tip);
+        }
+    } else if (pk.kind == PickupVisualKind::Pills) {
+        // Bright white/blue pill bottle with amber cap & orange/white capsule icon
+        const float bw = 30.0f * ds;
+        const float bh = 38.0f * ds;
+        const SDL_FRect bottle = virtual_to_window(pt.x - bw * 0.5f, pt.y - bh + 6.0f * ds, bw, bh - 6.0f * ds, vp);
+        SDL_SetRenderDrawColor(renderer_, 220, 242, 255, 255);
+        SDL_RenderFillRect(renderer_, &bottle);
+        const SDL_FRect cap = virtual_to_window(pt.x - bw * 0.42f, pt.y - bh, bw * 0.84f, 8.0f * ds, vp);
+        SDL_SetRenderDrawColor(renderer_, 50, 175, 235, 255);
+        SDL_RenderFillRect(renderer_, &cap);
+        const SDL_FRect cap_l = virtual_to_window(pt.x - 9.0f * ds, pt.y - 19.0f * ds, 9.0f * ds, 7.0f * ds, vp);
+        const SDL_FRect cap_r = virtual_to_window(pt.x, pt.y - 19.0f * ds, 9.0f * ds, 7.0f * ds, vp);
+        SDL_SetRenderDrawColor(renderer_, 245, 115, 45, 255);
+        SDL_RenderFillRect(renderer_, &cap_l);
+        SDL_SetRenderDrawColor(renderer_, 45, 155, 230, 255);
+        SDL_RenderFillRect(renderer_, &cap_r);
+        SDL_SetRenderDrawColor(renderer_, 45, 130, 185, 240);
+        SDL_RenderRect(renderer_, &bottle);
+    } else {
+        // Tactical green grenade box + round grenade body & yellow pin/spoon
+        const SDL_FRect box = virtual_to_window(pt.x - w * 0.5f, pt.y - h, w, h, vp);
+        SDL_SetRenderDrawColor(renderer_, 46, 78, 44, 255);
+        SDL_RenderFillRect(renderer_, &box);
+        SDL_SetRenderDrawColor(renderer_, 165, 220, 110, 230);
+        SDL_RenderRect(renderer_, &box);
+        const SDL_FRect body = virtual_to_window(pt.x - 9.0f * ds, pt.y - 24.0f * ds, 18.0f * ds, 18.0f * ds, vp);
+        SDL_SetRenderDrawColor(renderer_, 115, 175, 75, 255);
+        SDL_RenderFillRect(renderer_, &body);
+        const SDL_FRect fuse = virtual_to_window(pt.x - 4.0f * ds, pt.y - 30.0f * ds, 8.0f * ds, 6.0f * ds, vp);
+        SDL_SetRenderDrawColor(renderer_, 190, 195, 200, 255);
+        SDL_RenderFillRect(renderer_, &fuse);
+        const SDL_FRect pin = virtual_to_window(pt.x + 4.0f * ds, pt.y - 31.0f * ds, 7.0f * ds, 7.0f * ds, vp);
+        SDL_SetRenderDrawColor(renderer_, 255, 220, 55, 255);
+        SDL_RenderRect(renderer_, &pin);
+    }
+}
+
+void Renderer25D::draw_sprite_item(const SpriteDrawCmd& sp, const ViewportTransform& vp) const {
+    const float ds = effective_scale(sp.world_pos.y) * sp.base_scale;
+    const float fs = static_cast<float>(sp.clip->frame_size);
+    const float dst_w = fs * ds;
+    const float dst_h = fs * ds;
+
+    const ScreenPoint pt = project_world_to_virtual(sp.world_pos, frame_camera_.x, frame_camera_.y);
+    const SDL_FRect src{static_cast<float>(sp.frame_index) * fs, 0.0f, fs, fs};
+    // Anchor character boots near the front edge of their footprint box
+    const float foot_y = pt.y + sp.footprint_half_d * 0.7f;
+    const SDL_FRect dst = virtual_to_window(pt.x - dst_w * 0.5f, foot_y - dst_h, dst_w, dst_h, vp);
+
+    SDL_Texture* tex = sp.clip->texture->texture;
+    // Gentle atmospheric depth tint (slightly cooler/darker at the far curb)
+    const float depth_t = depth_band_.normalized_depth(sp.world_pos.y);
+    const float depth_shade = depth_scaling_enabled_ ? (0.86f + 0.14f * depth_t) : 1.0f;
+    const auto r = static_cast<std::uint8_t>(std::min(255.0f, sp.tint.r * depth_shade + sp.hit_flash * 120.0f));
+    const auto g = static_cast<std::uint8_t>(std::min(255.0f, sp.tint.g * depth_shade * (1.0f - sp.hit_flash * 0.45f)));
+    const auto b = static_cast<std::uint8_t>(std::min(255.0f, sp.tint.b * depth_shade * (1.0f - sp.hit_flash * 0.45f)));
+
+    SDL_SetTextureColorMod(tex, r, g, b);
+    SDL_SetTextureAlphaMod(tex, sp.tint.a);
+    SDL_RenderTextureRotated(renderer_, tex, &src, &dst, 0.0, nullptr,
+                             sp.facing_right ? SDL_FLIP_NONE : SDL_FLIP_HORIZONTAL);
+    SDL_SetTextureColorMod(tex, 255, 255, 255);
+    SDL_SetTextureAlphaMod(tex, 255);
+}
+
+void Renderer25D::draw_projectile_item(const ProjectileDrawCmd& proj, const ViewportTransform& vp) const {
+    const float ds = effective_scale(proj.world_pos.y);
+    const ScreenPoint pt = project_world_to_virtual(proj.world_pos, frame_camera_.x, frame_camera_.y);
+    const std::size_t kind_idx = static_cast<std::size_t>(proj.kind);
+    const TextureEntry* tex = kind_idx < projectile_textures_.size() ? projectile_textures_[kind_idx] : nullptr;
+
+    if (tex && tex->texture && tex->width > 0 && tex->height > 0) {
+        const float aspect = static_cast<float>(tex->width) / static_cast<float>(tex->height);
+        float draw_w = 0.0f;
+        float draw_h = 0.0f;
+        if (proj.kind == ProjectileVisualKind::VenomBall) {
+            draw_w = 42.0f * ds;
+            draw_h = draw_w / std::max(0.1f, aspect);
+        } else if (proj.kind == ProjectileVisualKind::AirstrikeBomb) {
+            draw_h = 56.0f * ds;
+            draw_w = draw_h * aspect;
+        } else if (proj.kind == ProjectileVisualKind::SmokeGrenade) {
+            draw_h = 32.0f * ds;
+            draw_w = draw_h * aspect;
+        } else {
+            draw_h = 28.0f * ds;
+            draw_w = draw_h * aspect;
+        }
+
+        const SDL_FRect dst = virtual_to_window(pt.x - draw_w * 0.5f, pt.y - draw_h * 0.5f, draw_w, draw_h, vp);
+        const SDL_FlipMode flip =
+            (proj.kind == ProjectileVisualKind::VenomBall && !proj.facing_right) ? SDL_FLIP_HORIZONTAL : SDL_FLIP_NONE;
+        SDL_RenderTextureRotated(renderer_, tex->texture, nullptr, &dst,
+                                 static_cast<double>(proj.rotation_deg), nullptr, flip);
+    } else {
+        const float r = proj.radius * ds;
+        SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawColor(renderer_, proj.color.r, proj.color.g, proj.color.b, proj.color.a);
+        const SDL_FRect dst = virtual_to_window(pt.x - r, pt.y - r, r * 2.0f, r * 2.0f, vp);
+        SDL_RenderFillRect(renderer_, &dst);
+    }
+}
+
+void Renderer25D::draw_sorted_world_objects(const ViewportTransform& vp) const {
     enum class DrawKind : std::uint8_t { VerticalObstacle, Pickup, Sprite, Projectile };
     struct SortItem {
         float sort_y = 0.0f;
@@ -715,26 +849,10 @@ void Renderer25D::end_frame() {
         return a.sort_y < b.sort_y;
     });
 
-    // 4. Draw all shadows first on the ground plane so characters never clip over shadows awkwardly
-    for (const auto& obs : vertical_obstacles_) {
-        draw_ground_shadow(Vec3{obs.world_pos.x, obs.world_pos.y + obs.half_d * 0.3f, 0.0f},
-                           obs.half_w * 1.15f, obs.half_d * 1.05f, vp);
-    }
-    for (const auto& pk : pickups_) {
-        draw_ground_shadow(pk.world_pos, 26.0f, 9.0f, vp);
-    }
-    for (const auto& sp : sprites_) {
-        if (sp.cast_shadow) {
-            draw_ground_shadow(sp.world_pos, sp.shadow_radius_x, sp.shadow_radius_y, vp);
-        }
-    }
-    for (const auto& proj : projectiles_) {
-        if (proj.cast_shadow) {
-            draw_ground_shadow(proj.world_pos, proj.radius * 1.4f, proj.radius * 0.55f, vp);
-        }
-    }
+    // Draw all shadows first on the ground plane so characters never clip over shadows awkwardly
+    draw_shadows(vp);
 
-    // 5. Render Y-sorted gameplay objects
+    // Render Y-sorted gameplay objects
     for (const auto& item : items) {
         if (item.kind == DrawKind::VerticalObstacle) {
             const auto& obs = vertical_obstacles_[item.index];
@@ -752,178 +870,16 @@ void Renderer25D::end_frame() {
                 w, h, vp);
             SDL_RenderTexture(renderer_, obs.texture->texture, nullptr, &dst);
         } else if (item.kind == DrawKind::Pickup) {
-            const auto& pk = pickups_[item.index];
-            const float ds = effective_scale(pk.world_pos.y);
-            const ScreenPoint pt = project_world_to_virtual(pk.world_pos, frame_camera_.x, frame_camera_.y);
-            const std::size_t kind_idx = static_cast<std::size_t>(pk.kind);
-            const TextureEntry* tex = kind_idx < pickup_textures_.size() ? pickup_textures_[kind_idx] : nullptr;
-
-            if (tex && tex->texture && tex->width > 0 && tex->height > 0) {
-                float target_h = 48.0f * ds;
-                if (pk.kind == PickupVisualKind::Grenade) {
-                    target_h = 54.0f * ds;
-                } else if (pk.kind == PickupVisualKind::Pills) {
-                    target_h = 46.0f * ds;
-                }
-                const float aspect = static_cast<float>(tex->width) / static_cast<float>(tex->height);
-                const float draw_h = target_h;
-                const float draw_w = draw_h * aspect;
-                const SDL_FRect dst = virtual_to_window(
-                    pt.x - draw_w * tex->anchor_x,
-                    pt.y - draw_h + 4.0f * ds,
-                    draw_w, draw_h, vp);
-
-                const float depth_t = depth_band_.normalized_depth(pk.world_pos.y);
-                const float depth_shade = depth_scaling_enabled_ ? (0.88f + 0.12f * depth_t) : 1.0f;
-                const auto shade = static_cast<std::uint8_t>(std::clamp(depth_shade * 255.0f, 0.0f, 255.0f));
-                SDL_SetTextureColorMod(tex->texture, shade, shade, shade);
-                SDL_RenderTexture(renderer_, tex->texture, nullptr, &dst);
-                SDL_SetTextureColorMod(tex->texture, 255, 255, 255);
-            } else {
-                const float w = 48.0f * ds;
-                const float h = 36.0f * ds;
-                SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
-
-                if (pk.kind == PickupVisualKind::Medkit) {
-                    // Red first-aid box with white cross
-                    const SDL_FRect box = virtual_to_window(pt.x - w * 0.5f, pt.y - h, w, h, vp);
-                    SDL_SetRenderDrawColor(renderer_, 205, 42, 52, 255);
-                    SDL_RenderFillRect(renderer_, &box);
-                    SDL_SetRenderDrawColor(renderer_, 255, 255, 255, 235);
-                    SDL_RenderRect(renderer_, &box);
-                    const SDL_FRect bar_h = virtual_to_window(pt.x - 11.0f * ds, pt.y - h * 0.5f - 3.5f * ds,
-                                                              22.0f * ds, 7.0f * ds, vp);
-                    const SDL_FRect bar_v = virtual_to_window(pt.x - 3.5f * ds, pt.y - h * 0.5f - 11.0f * ds,
-                                                              7.0f * ds, 22.0f * ds, vp);
-                    SDL_RenderFillRect(renderer_, &bar_h);
-                    SDL_RenderFillRect(renderer_, &bar_v);
-                } else if (pk.kind == PickupVisualKind::Ammo) {
-                    // Olive military ammo crate with lid + 3 golden brass bullet cartridges
-                    const SDL_FRect box = virtual_to_window(pt.x - w * 0.5f, pt.y - h, w, h, vp);
-                    SDL_SetRenderDrawColor(renderer_, 92, 82, 46, 255);
-                    SDL_RenderFillRect(renderer_, &box);
-                    const SDL_FRect lid = virtual_to_window(pt.x - w * 0.5f, pt.y - h, w, 7.0f * ds, vp);
-                    SDL_SetRenderDrawColor(renderer_, 62, 54, 30, 255);
-                    SDL_RenderFillRect(renderer_, &lid);
-                    SDL_SetRenderDrawColor(renderer_, 240, 200, 80, 240);
-                    SDL_RenderRect(renderer_, &box);
-                    // 3 brass cartridges with copper tips
-                    for (int b = -1; b <= 1; ++b) {
-                        const float bx = pt.x + static_cast<float>(b) * 11.0f * ds;
-                        const SDL_FRect casing = virtual_to_window(bx - 3.0f * ds, pt.y - 20.0f * ds, 6.0f * ds, 14.0f * ds, vp);
-                        SDL_SetRenderDrawColor(renderer_, 245, 205, 70, 255);
-                        SDL_RenderFillRect(renderer_, &casing);
-                        const SDL_FRect tip = virtual_to_window(bx - 2.0f * ds, pt.y - 25.0f * ds, 4.0f * ds, 5.0f * ds, vp);
-                        SDL_SetRenderDrawColor(renderer_, 215, 115, 45, 255);
-                        SDL_RenderFillRect(renderer_, &tip);
-                    }
-                } else if (pk.kind == PickupVisualKind::Pills) {
-                    // Bright white/blue pill bottle with amber cap & orange/white capsule icon
-                    const float bw = 30.0f * ds;
-                    const float bh = 38.0f * ds;
-                    const SDL_FRect bottle = virtual_to_window(pt.x - bw * 0.5f, pt.y - bh + 6.0f * ds, bw, bh - 6.0f * ds, vp);
-                    SDL_SetRenderDrawColor(renderer_, 220, 242, 255, 255);
-                    SDL_RenderFillRect(renderer_, &bottle);
-                    const SDL_FRect cap = virtual_to_window(pt.x - bw * 0.42f, pt.y - bh, bw * 0.84f, 8.0f * ds, vp);
-                    SDL_SetRenderDrawColor(renderer_, 50, 175, 235, 255);
-                    SDL_RenderFillRect(renderer_, &cap);
-                    // Two-tone capsule across label
-                    const SDL_FRect cap_l = virtual_to_window(pt.x - 9.0f * ds, pt.y - 19.0f * ds, 9.0f * ds, 7.0f * ds, vp);
-                    const SDL_FRect cap_r = virtual_to_window(pt.x, pt.y - 19.0f * ds, 9.0f * ds, 7.0f * ds, vp);
-                    SDL_SetRenderDrawColor(renderer_, 245, 115, 45, 255);
-                    SDL_RenderFillRect(renderer_, &cap_l);
-                    SDL_SetRenderDrawColor(renderer_, 45, 155, 230, 255);
-                    SDL_RenderFillRect(renderer_, &cap_r);
-                    SDL_SetRenderDrawColor(renderer_, 45, 130, 185, 240);
-                    SDL_RenderRect(renderer_, &bottle);
-                } else {
-                    // Tactical green grenade box + round grenade body & yellow pin/spoon
-                    const SDL_FRect box = virtual_to_window(pt.x - w * 0.5f, pt.y - h, w, h, vp);
-                    SDL_SetRenderDrawColor(renderer_, 46, 78, 44, 255);
-                    SDL_RenderFillRect(renderer_, &box);
-                    SDL_SetRenderDrawColor(renderer_, 165, 220, 110, 230);
-                    SDL_RenderRect(renderer_, &box);
-                    // Grenade body + fuse + yellow safety ring
-                    const SDL_FRect body = virtual_to_window(pt.x - 9.0f * ds, pt.y - 24.0f * ds, 18.0f * ds, 18.0f * ds, vp);
-                    SDL_SetRenderDrawColor(renderer_, 115, 175, 75, 255);
-                    SDL_RenderFillRect(renderer_, &body);
-                    const SDL_FRect fuse = virtual_to_window(pt.x - 4.0f * ds, pt.y - 30.0f * ds, 8.0f * ds, 6.0f * ds, vp);
-                    SDL_SetRenderDrawColor(renderer_, 190, 195, 200, 255);
-                    SDL_RenderFillRect(renderer_, &fuse);
-                    const SDL_FRect pin = virtual_to_window(pt.x + 4.0f * ds, pt.y - 31.0f * ds, 7.0f * ds, 7.0f * ds, vp);
-                    SDL_SetRenderDrawColor(renderer_, 255, 220, 55, 255);
-                    SDL_RenderRect(renderer_, &pin);
-                }
-            }
+            draw_pickup_item(pickups_[item.index], vp);
         } else if (item.kind == DrawKind::Sprite) {
-            const auto& sp = sprites_[item.index];
-            const float ds = effective_scale(sp.world_pos.y) * sp.base_scale;
-            const float fs = static_cast<float>(sp.clip->frame_size);
-            const float dst_w = fs * ds;
-            const float dst_h = fs * ds;
-
-            const ScreenPoint pt = project_world_to_virtual(sp.world_pos, frame_camera_.x, frame_camera_.y);
-            const SDL_FRect src{static_cast<float>(sp.frame_index) * fs, 0.0f, fs, fs};
-            // Anchor character boots near the front edge of their footprint box
-            const float foot_y = pt.y + sp.footprint_half_d * 0.7f;
-            const SDL_FRect dst = virtual_to_window(pt.x - dst_w * 0.5f, foot_y - dst_h, dst_w, dst_h, vp);
-
-            SDL_Texture* tex = sp.clip->texture->texture;
-            // Gentle atmospheric depth tint (slightly cooler/darker at the far curb)
-            const float depth_t = depth_band_.normalized_depth(sp.world_pos.y);
-            const float depth_shade = depth_scaling_enabled_ ? (0.86f + 0.14f * depth_t) : 1.0f;
-            const auto r = static_cast<std::uint8_t>(std::min(255.0f, sp.tint.r * depth_shade + sp.hit_flash * 120.0f));
-            const auto g = static_cast<std::uint8_t>(std::min(255.0f, sp.tint.g * depth_shade * (1.0f - sp.hit_flash * 0.45f)));
-            const auto b = static_cast<std::uint8_t>(std::min(255.0f, sp.tint.b * depth_shade * (1.0f - sp.hit_flash * 0.45f)));
-
-            SDL_SetTextureColorMod(tex, r, g, b);
-            SDL_SetTextureAlphaMod(tex, sp.tint.a);
-            SDL_RenderTextureRotated(renderer_, tex, &src, &dst, 0.0, nullptr,
-                                     sp.facing_right ? SDL_FLIP_NONE : SDL_FLIP_HORIZONTAL);
-            SDL_SetTextureColorMod(tex, 255, 255, 255);
-            SDL_SetTextureAlphaMod(tex, 255);
+            draw_sprite_item(sprites_[item.index], vp);
         } else {
-            const auto& proj = projectiles_[item.index];
-            const float ds = effective_scale(proj.world_pos.y);
-            const ScreenPoint pt = project_world_to_virtual(proj.world_pos, frame_camera_.x, frame_camera_.y);
-            const std::size_t kind_idx = static_cast<std::size_t>(proj.kind);
-            const TextureEntry* tex = kind_idx < projectile_textures_.size() ? projectile_textures_[kind_idx] : nullptr;
-
-            if (tex && tex->texture && tex->width > 0 && tex->height > 0) {
-                const float aspect = static_cast<float>(tex->width) / static_cast<float>(tex->height);
-                float draw_w = 0.0f;
-                float draw_h = 0.0f;
-                if (proj.kind == ProjectileVisualKind::VenomBall) {
-                    draw_w = 42.0f * ds;
-                    draw_h = draw_w / std::max(0.1f, aspect);
-                } else if (proj.kind == ProjectileVisualKind::AirstrikeBomb) {
-                    draw_h = 56.0f * ds;
-                    draw_w = draw_h * aspect;
-                } else if (proj.kind == ProjectileVisualKind::SmokeGrenade) {
-                    draw_h = 32.0f * ds;
-                    draw_w = draw_h * aspect;
-                } else {
-                    draw_h = 28.0f * ds;
-                    draw_w = draw_h * aspect;
-                }
-
-                const SDL_FRect dst = virtual_to_window(pt.x - draw_w * 0.5f, pt.y - draw_h * 0.5f, draw_w, draw_h, vp);
-                const SDL_FlipMode flip =
-                    (proj.kind == ProjectileVisualKind::VenomBall && !proj.facing_right) ? SDL_FLIP_HORIZONTAL
-                                                                                          : SDL_FLIP_NONE;
-                SDL_RenderTextureRotated(renderer_, tex->texture, nullptr, &dst,
-                                         static_cast<double>(proj.rotation_deg), nullptr, flip);
-            } else {
-                const float r = proj.radius * ds;
-                SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
-                SDL_SetRenderDrawColor(renderer_, proj.color.r, proj.color.g, proj.color.b, proj.color.a);
-                const SDL_FRect dst = virtual_to_window(pt.x - r, pt.y - r, r * 2.0f, r * 2.0f, vp);
-                SDL_RenderFillRect(renderer_, &dst);
-            }
+            draw_projectile_item(projectiles_[item.index], vp);
         }
     }
+}
 
-    // 6. Bullet tracers & additive glows (muzzle flashes, explosions)
+void Renderer25D::draw_tracers_and_glows(const ViewportTransform& vp) const {
     SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_ADD);
     for (const auto& tr : tracers_) {
         const ScreenPoint p0 = project_world_to_virtual(tr.start, frame_camera_.x, frame_camera_.y);
@@ -948,8 +904,9 @@ void Renderer25D::end_frame() {
         SDL_SetTextureColorMod(glow->texture, 255, 255, 255);
         SDL_SetTextureAlphaMod(glow->texture, 255);
     }
+}
 
-    // 6b. Billowing smoke grenade clouds (layered translucent puffs partially enveloping entities)
+void Renderer25D::draw_smoke_clouds(const ViewportTransform& vp) const {
     if (smoke_puff_tex_ && smoke_puff_tex_->texture) {
         SDL_SetTextureBlendMode(smoke_puff_tex_->texture, SDL_BLENDMODE_BLEND);
         for (const auto& hz : hazards_) {
@@ -998,15 +955,32 @@ void Renderer25D::end_frame() {
         SDL_SetTextureColorMod(puff->texture, 255, 255, 255);
         SDL_SetTextureAlphaMod(puff->texture, 255);
     }
+}
 
-    // 7. Foreground parallax occluders & foreground embers
+void Renderer25D::end_frame() {
+    const ViewportTransform vp = compute_viewport();
+
+    // Clip gameplay rendering cleanly to the 16:9 virtual viewport
+    const SDL_Rect clip_rect{
+        static_cast<int>(std::floor(vp.offset_x)),
+        static_cast<int>(std::floor(vp.offset_y)),
+        static_cast<int>(std::ceil(vp.width)),
+        static_cast<int>(std::ceil(vp.height))
+    };
+    SDL_SetRenderClipRect(renderer_, &clip_rect);
+
+    draw_background_parallax(vp);
+    draw_particles(false, vp);
+    draw_road_depth_vignette(vp);
+    draw_ground_obstacles(vp);
+    draw_acid_puddles(vp);
+    draw_beacons(vp);
+    draw_sorted_world_objects(vp);
+    draw_tracers_and_glows(vp);
+    draw_smoke_clouds(vp);
     draw_foreground_occluders(vp);
     draw_particles(true, vp);
-
-    // 8. Optional 2.5D debug overlay
     draw_debug(vp);
-
-    // 9. Overhead health bars (drawn after foreground occluders so they are never occluded)
     draw_health_bars(vp);
 
     SDL_SetRenderClipRect(renderer_, nullptr);

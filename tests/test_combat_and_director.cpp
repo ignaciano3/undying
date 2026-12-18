@@ -3,6 +3,7 @@
 
 #include "AIDirector.hpp"
 #include "MatchRoom.hpp"
+#include "MatchSpawner.hpp"
 #include "content/ContentRegistry.hpp"
 
 #include <limits>
@@ -659,4 +660,35 @@ TEST_CASE("Enemy spawns span the vertical road while staying above the bottom ed
         REQUIRE(room.apply_cheat(1, {CheatAction::TriggerExtraction, "", 0}, err));
         check_enemy_y_band(room.build_snapshot_for(1));
     }
+}
+
+TEST_CASE("MatchSpawner builds deterministic initial spawn plans and respects road margins",
+          "[server][spawner]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+    const MapDef* map = registry.find_map("war_street_arena");
+    REQUIRE(map != nullptr);
+
+    const float y_low = enemy_spawn_y(*map, 0.0f);
+    const float y_high = enemy_spawn_y(*map, 1.0f);
+    REQUIRE(y_low >= map->road_y_min);
+    REQUIRE(y_high <= map->road_y_max - 68.0f);
+    REQUIRE(y_high > y_low);
+
+    const auto& normal_preset = registry.difficulty_preset(static_cast<std::size_t>(Difficulty::Normal));
+    const auto plan_a = build_initial_spawn_plan(GameMode::ClearTheZone, *map, 777, registry, normal_preset,
+                                                 map->threat, 2, {}, 20.0f, 6.0f);
+    const auto plan_b = build_initial_spawn_plan(GameMode::ClearTheZone, *map, 777, registry, normal_preset,
+                                                 map->threat, 2, {}, 20.0f, 6.0f);
+
+    REQUIRE(plan_a.enemies.size() == plan_b.enemies.size());
+    REQUIRE_FALSE(plan_a.enemies.empty());
+    REQUIRE(plan_a.pending_pickups.size() == plan_b.pending_pickups.size());
+    REQUIRE_FALSE(plan_a.pending_pickups.empty());
+    for (std::size_t i = 0; i < plan_a.enemies.size(); ++i) {
+        REQUIRE(plan_a.enemies[i].enemy_id == plan_b.enemies[i].enemy_id);
+        REQUIRE(plan_a.enemies[i].pos.x == Catch::Approx(plan_b.enemies[i].pos.x));
+        REQUIRE(plan_a.enemies[i].pos.y == Catch::Approx(plan_b.enemies[i].pos.y));
+    }
+    REQUIRE(plan_a.pending_pickups.front().spawn_at_sec == Catch::Approx(20.0f));
 }

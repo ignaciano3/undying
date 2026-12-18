@@ -83,6 +83,11 @@ GameServer::ClientSession* GameServer::find_session_by_player(std::uint32_t play
     return nullptr;
 }
 
+MatchRoom* GameServer::find_match(std::uint32_t match_id) {
+    auto it = matches_.find(match_id);
+    return it == matches_.end() ? nullptr : it->second.get();
+}
+
 void GameServer::broadcast_lobby_state(const MatchRoom& room) {
     const auto bytes = net::encode_lobby_state(room.build_lobby_state());
     for (std::uint32_t pid : room.player_ids()) {
@@ -191,6 +196,203 @@ void GameServer::handle_disconnect(ENetPeer* peer) {
     remove_player_from_match(mid, pid);
 }
 
+void GameServer::on_hello_req(ENetPeer* peer, ClientSession& sess, const std::uint8_t* data, std::size_t size) {
+    const auto req = net::decode_hello_req(data, size);
+    if (!req) {
+        send_error(peer, "Invalid HelloReq.");
+        return;
+    }
+    net::HelloAck ack{};
+    if (req->protocol_version != net::kProtocolVersion) {
+        ack.accepted = false;
+        ack.reject_reason = "Protocol version mismatch.";
+    } else if (req->manifest_hash != registry_.manifest_hash()) {
+        ack.accepted = false;
+        ack.reject_reason = "Content manifest mismatch between client and server config.";
+    } else {
+        sess.handshake_ok = true;
+        sess.name = req->player_name.empty() ? ("Survivor_" + std::to_string(sess.player_id)) : req->player_name;
+        ack.accepted = true;
+        ack.player_id = sess.player_id;
+        ack.cheats_enabled = registry_.server_config().enable_cheats;
+        std::cout << "[GameServer] Player #" << sess.player_id << " (" << sess.name << ") authenticated.\n";
+    }
+    send_packet(peer, net::encode_hello_ack(ack), true);
+}
+
+void GameServer::on_list_matches_req(ENetPeer* peer) {
+    net::MatchListMsg list;
+    for (const auto& [_, room] : matches_) {
+        list.matches.push_back(room->build_summary());
+    }
+    send_packet(peer, net::encode_match_list(list), true);
+}
+
+void GameServer::on_create_match_req(ENetPeer* peer, ClientSession& sess, const std::uint8_t* data,
+                                     std::size_t size) {
+    const auto req = net::decode_create_match_req(data, size);
+    if (!req) {
+        send_error(peer, "Invalid CreateMatchReq.");
+        return;
+    }
+    if (static_cast<int>(matches_.size()) >= registry_.server_config().max_matches) {
+        send_error(peer, "Server match limit reached.");
+        return;
+    }
+
+    const MapDef* map = registry_.find_map(req->map_id);
+    if (!map && !registry_.maps().empty()) {
+        map = &registry_.maps().front();
+    }
+    if (!map) {
+        send_error(peer, "No maps configured on server.");
+        return;
+    }
+
+    // Leave any prior match first
+    if (sess.match_id != 0) {
+        const std::uint32_t old_mid = sess.match_id;
+        sess.match_id = 0;
+        remove_player_from_match(old_mid, sess.player_id);
+    }
+
+    std::uint32_t seed = req->seed;
+    if (seed == 0) {
+        std::random_device rd;
+        seed = rd();
+    }
+
+    const std::uint32_t mid = next_match_id_++;
+    auto room = std::make_unique<MatchRoom>(mid, req->mode, *map, seed, registry_, req->difficulty);
+    std::string err;
+    if (!room->add_player(sess.player_id, sess.name, req->soldier_id, err)) {
+        send_error(peer, err);
+        return;
+    }
+
+    sess.match_id = mid;
+    std::cout << "[GameServer] Created match #" << mid << " (" << net::game_mode_name(req->mode) << " on " << map->id
+              << ") by " << sess.name << ".\n";
+    broadcast_lobby_state(*room);
+    matches_.emplace(mid, std::move(room));
+}
+
+void GameServer::on_join_match_req(ENetPeer* peer, ClientSession& sess, const std::uint8_t* data, std::size_t size) {
+    const auto req = net::decode_join_match_req(data, size);
+    if (!req) {
+        send_error(peer, "Invalid JoinMatchReq.");
+        return;
+    }
+    if (sess.match_id == req->match_id) {
+        if (MatchRoom* room = find_match(req->match_id)) {
+            broadcast_lobby_state(*room);
+        }
+        return;
+    }
+    MatchRoom* room = find_match(req->match_id);
+    if (!room) {
+        send_error(peer, "Match #" + std::to_string(req->match_id) + " not found.");
+        return;
+    }
+    std::string err;
+    if (!room->add_player(sess.player_id, sess.name, req->soldier_id, err)) {
+        send_error(peer, err);
+        return;
+    }
+    const std::uint32_t old_mid = sess.match_id;
+    sess.match_id = req->match_id;
+    if (old_mid != 0 && old_mid != req->match_id) {
+        remove_player_from_match(old_mid, sess.player_id);
+    }
+    std::cout << "[GameServer] Player " << sess.name << " joined match #" << req->match_id << ".\n";
+    if (MatchRoom* joined = find_match(req->match_id)) {
+        broadcast_lobby_state(*joined);
+    }
+}
+
+void GameServer::on_leave_match_req(ClientSession& sess) {
+    if (sess.match_id == 0) {
+        return;
+    }
+    const std::uint32_t mid = sess.match_id;
+    sess.match_id = 0;
+    remove_player_from_match(mid, sess.player_id);
+}
+
+void GameServer::on_lobby_update_req(ENetPeer* peer, ClientSession& sess, const std::uint8_t* data,
+                                     std::size_t size) {
+    const auto req = net::decode_lobby_update_req(data, size);
+    MatchRoom* room = (req && sess.match_id != 0) ? find_match(sess.match_id) : nullptr;
+    if (!room) {
+        return;
+    }
+    std::string err;
+    if (!room->update_player(sess.player_id, *req, err)) {
+        send_error(peer, err);
+        return;
+    }
+    broadcast_lobby_state(*room);
+    if (room->started()) {
+        broadcast_snapshots_and_events(*room, true);
+    }
+}
+
+void GameServer::on_client_input_msg(ClientSession& sess, const std::uint8_t* data, std::size_t size) {
+    const auto inp = net::decode_client_input(data, size);
+    if (MatchRoom* room = (inp && sess.match_id != 0) ? find_match(sess.match_id) : nullptr) {
+        room->submit_input(sess.player_id, *inp);
+    }
+}
+
+void GameServer::on_cheat_cmd_req(ENetPeer* peer, ClientSession& sess, const std::uint8_t* data, std::size_t size) {
+    if (!registry_.server_config().enable_cheats) {
+        send_error(peer, "Cheats are disabled on this server.");
+        return;
+    }
+    const auto req = net::decode_cheat_cmd_req(data, size);
+    MatchRoom* room = (req && sess.match_id != 0) ? find_match(sess.match_id) : nullptr;
+    if (!room) {
+        return;
+    }
+    std::string err;
+    if (!room->apply_cheat(sess.player_id, *req, err)) {
+        send_error(peer, err);
+        return;
+    }
+    broadcast_snapshots_and_events(*room, true);
+}
+
+void GameServer::on_lobby_bot_req(ENetPeer* peer, ClientSession& sess, const std::uint8_t* data, std::size_t size) {
+    const auto req = net::decode_lobby_bot_req(data, size);
+    MatchRoom* room = (req && sess.match_id != 0) ? find_match(sess.match_id) : nullptr;
+    if (!room) {
+        return;
+    }
+    std::string err;
+    const bool ok = req->add
+        ? room->add_bot(sess.player_id, req->soldier_id, err)
+        : room->remove_bot(sess.player_id, req->bot_player_id, err);
+    if (!ok) {
+        send_error(peer, err);
+        return;
+    }
+    broadcast_lobby_state(*room);
+}
+
+void GameServer::on_pause_req(ENetPeer* peer, ClientSession& sess, const std::uint8_t* data, std::size_t size) {
+    const auto req = net::decode_pause_req(data, size);
+    MatchRoom* room = (req && sess.match_id != 0) ? find_match(sess.match_id) : nullptr;
+    if (!room) {
+        return;
+    }
+    std::string err;
+    if (!room->set_paused(sess.player_id, req->paused, err)) {
+        send_error(peer, err);
+        return;
+    }
+    broadcast_snapshots_and_events(*room, true);
+}
+
 void GameServer::handle_packet(ENetPeer* peer, const std::uint8_t* data, std::size_t size) {
     auto* sess = find_session(peer);
     if (!sess) {
@@ -204,27 +406,7 @@ void GameServer::handle_packet(ENetPeer* peer, const std::uint8_t* data, std::si
     }
 
     if (*msg_type == net::MsgType::HelloReq) {
-        const auto req = net::decode_hello_req(data, size);
-        if (!req) {
-            send_error(peer, "Invalid HelloReq.");
-            return;
-        }
-        net::HelloAck ack{};
-        if (req->protocol_version != net::kProtocolVersion) {
-            ack.accepted = false;
-            ack.reject_reason = "Protocol version mismatch.";
-        } else if (req->manifest_hash != registry_.manifest_hash()) {
-            ack.accepted = false;
-            ack.reject_reason = "Content manifest mismatch between client and server config.";
-        } else {
-            sess->handshake_ok = true;
-            sess->name = req->player_name.empty() ? ("Survivor_" + std::to_string(sess->player_id)) : req->player_name;
-            ack.accepted = true;
-            ack.player_id = sess->player_id;
-            ack.cheats_enabled = registry_.server_config().enable_cheats;
-            std::cout << "[GameServer] Player #" << sess->player_id << " (" << sess->name << ") authenticated.\n";
-        }
-        send_packet(peer, net::encode_hello_ack(ack), true);
+        on_hello_req(peer, *sess, data, size);
         return;
     }
 
@@ -234,206 +416,36 @@ void GameServer::handle_packet(ENetPeer* peer, const std::uint8_t* data, std::si
     }
 
     switch (*msg_type) {
-        case net::MsgType::ListMatchesReq: {
-            net::MatchListMsg list;
-            for (const auto& [_, room] : matches_) {
-                list.matches.push_back(room->build_summary());
-            }
-            send_packet(peer, net::encode_match_list(list), true);
+        case net::MsgType::ListMatchesReq:
+            on_list_matches_req(peer);
             break;
-        }
-
-        case net::MsgType::CreateMatchReq: {
-            const auto req = net::decode_create_match_req(data, size);
-            if (!req) {
-                send_error(peer, "Invalid CreateMatchReq.");
-                return;
-            }
-            if (static_cast<int>(matches_.size()) >= registry_.server_config().max_matches) {
-                send_error(peer, "Server match limit reached.");
-                return;
-            }
-
-            const MapDef* map = registry_.find_map(req->map_id);
-            if (!map && !registry_.maps().empty()) {
-                map = &registry_.maps().front();
-            }
-            if (!map) {
-                send_error(peer, "No maps configured on server.");
-                return;
-            }
-
-            // Leave any prior match first
-            if (sess->match_id != 0) {
-                const std::uint32_t old_mid = sess->match_id;
-                sess->match_id = 0;
-                remove_player_from_match(old_mid, sess->player_id);
-            }
-
-            std::uint32_t seed = req->seed;
-            if (seed == 0) {
-                std::random_device rd;
-                seed = rd();
-            }
-
-            const std::uint32_t mid = next_match_id_++;
-            auto room = std::make_unique<MatchRoom>(mid, req->mode, *map, seed, registry_, req->difficulty);
-            std::string err;
-            if (!room->add_player(sess->player_id, sess->name, req->soldier_id, err)) {
-                send_error(peer, err);
-                return;
-            }
-
-            sess->match_id = mid;
-            std::cout << "[GameServer] Created match #" << mid << " (" << net::game_mode_name(req->mode) << " on "
-                      << map->id << ") by " << sess->name << ".\n";
-            broadcast_lobby_state(*room);
-            matches_.emplace(mid, std::move(room));
+        case net::MsgType::CreateMatchReq:
+            on_create_match_req(peer, *sess, data, size);
             break;
-        }
-
-        case net::MsgType::JoinMatchReq: {
-            const auto req = net::decode_join_match_req(data, size);
-            if (!req) {
-                send_error(peer, "Invalid JoinMatchReq.");
-                return;
-            }
-            if (sess->match_id == req->match_id) {
-                if (auto mit = matches_.find(req->match_id); mit != matches_.end()) {
-                    broadcast_lobby_state(*mit->second);
-                }
-                return;
-            }
-            auto mit = matches_.find(req->match_id);
-            if (mit == matches_.end()) {
-                send_error(peer, "Match #" + std::to_string(req->match_id) + " not found.");
-                return;
-            }
-            std::string err;
-            if (!mit->second->add_player(sess->player_id, sess->name, req->soldier_id, err)) {
-                send_error(peer, err);
-                return;
-            }
-            const std::uint32_t old_mid = sess->match_id;
-            sess->match_id = req->match_id;
-            if (old_mid != 0 && old_mid != req->match_id) {
-                remove_player_from_match(old_mid, sess->player_id);
-            }
-            std::cout << "[GameServer] Player " << sess->name << " joined match #" << req->match_id << ".\n";
-            if (auto joined_it = matches_.find(req->match_id); joined_it != matches_.end()) {
-                broadcast_lobby_state(*joined_it->second);
-            }
+        case net::MsgType::JoinMatchReq:
+            on_join_match_req(peer, *sess, data, size);
             break;
-        }
-
-        case net::MsgType::LeaveMatchReq: {
-            if (sess->match_id == 0) {
-                return;
-            }
-            const std::uint32_t mid = sess->match_id;
-            sess->match_id = 0;
-            remove_player_from_match(mid, sess->player_id);
+        case net::MsgType::LeaveMatchReq:
+            on_leave_match_req(*sess);
             break;
-        }
-
-        case net::MsgType::LobbyUpdateReq: {
-            const auto req = net::decode_lobby_update_req(data, size);
-            if (!req || sess->match_id == 0) {
-                return;
-            }
-            auto mit = matches_.find(sess->match_id);
-            if (mit == matches_.end()) {
-                return;
-            }
-            std::string err;
-            if (!mit->second->update_player(sess->player_id, *req, err)) {
-                send_error(peer, err);
-                return;
-            }
-            broadcast_lobby_state(*mit->second);
-            if (mit->second->started()) {
-                broadcast_snapshots_and_events(*mit->second, true);
-            }
+        case net::MsgType::LobbyUpdateReq:
+            on_lobby_update_req(peer, *sess, data, size);
             break;
-        }
-
-        case net::MsgType::ClientInputMsg: {
-            const auto inp = net::decode_client_input(data, size);
-            if (!inp || sess->match_id == 0) {
-                return;
-            }
-            if (auto mit = matches_.find(sess->match_id); mit != matches_.end()) {
-                mit->second->submit_input(sess->player_id, *inp);
-            }
+        case net::MsgType::ClientInputMsg:
+            on_client_input_msg(*sess, data, size);
             break;
-        }
-
-        case net::MsgType::LeaderboardsReq: {
+        case net::MsgType::LeaderboardsReq:
             send_packet(peer, net::encode_leaderboards(leaderboards_.build_leaderboards(10)), true);
             break;
-        }
-
-        case net::MsgType::CheatCmdReq: {
-            if (!registry_.server_config().enable_cheats) {
-                send_error(peer, "Cheats are disabled on this server.");
-                return;
-            }
-            const auto req = net::decode_cheat_cmd_req(data, size);
-            if (!req || sess->match_id == 0) {
-                return;
-            }
-            auto mit = matches_.find(sess->match_id);
-            if (mit == matches_.end()) {
-                return;
-            }
-            std::string err;
-            if (!mit->second->apply_cheat(sess->player_id, *req, err)) {
-                send_error(peer, err);
-                return;
-            }
-            broadcast_snapshots_and_events(*mit->second, true);
+        case net::MsgType::CheatCmdReq:
+            on_cheat_cmd_req(peer, *sess, data, size);
             break;
-        }
-
-        case net::MsgType::LobbyBotReq: {
-            const auto req = net::decode_lobby_bot_req(data, size);
-            if (!req || sess->match_id == 0) {
-                return;
-            }
-            auto mit = matches_.find(sess->match_id);
-            if (mit == matches_.end()) {
-                return;
-            }
-            std::string err;
-            const bool ok = req->add
-                ? mit->second->add_bot(sess->player_id, req->soldier_id, err)
-                : mit->second->remove_bot(sess->player_id, req->bot_player_id, err);
-            if (!ok) {
-                send_error(peer, err);
-                return;
-            }
-            broadcast_lobby_state(*mit->second);
+        case net::MsgType::LobbyBotReq:
+            on_lobby_bot_req(peer, *sess, data, size);
             break;
-        }
-
-        case net::MsgType::PauseReq: {
-            const auto req = net::decode_pause_req(data, size);
-            if (!req || sess->match_id == 0) {
-                return;
-            }
-            auto mit = matches_.find(sess->match_id);
-            if (mit == matches_.end()) {
-                return;
-            }
-            std::string err;
-            if (!mit->second->set_paused(sess->player_id, req->paused, err)) {
-                send_error(peer, err);
-                return;
-            }
-            broadcast_snapshots_and_events(*mit->second, true);
+        case net::MsgType::PauseReq:
+            on_pause_req(peer, *sess, data, size);
             break;
-        }
-
         default:
             break;
     }

@@ -5,6 +5,7 @@ add_executable(undying_client
     net/MultiplayerScene.cpp
     render/TextureCache.cpp
     render/SpriteSheet.cpp
+    render/Camera25D.cpp
     render/Renderer25D.cpp
     render/SceneVisuals.cpp
     sandbox/SandboxScene.cpp
