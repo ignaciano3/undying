@@ -42,7 +42,7 @@ jobs:
             ext: zip
             itch_channel: windows
             butler_arch: windows-amd64
-            cmake_extra: "-DCMAKE_C_FLAGS=/MP -DCMAKE_CXX_FLAGS=/MP"
+            cmake_extra: "-DCMAKE_C_FLAGS=-MP -DCMAKE_CXX_FLAGS=-MP"
           - os_label: macos-arm64
             runner: macos-latest
             generator: ZIP
@@ -115,6 +115,8 @@ jobs:
 
       - name: Configure CMake
         shell: bash
+        env:
+          MSYS2_ARG_CONV_EXCL: "*"
         run: |
           cmake -B build \
             ${{ matrix.cmake_extra }} \
