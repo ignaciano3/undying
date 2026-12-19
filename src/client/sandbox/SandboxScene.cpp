@@ -105,7 +105,7 @@ void SandboxScene::spawn_demo_infected() {
 
     const float road_span = std::max(0.0f, active_map_->road_y_max - active_map_->road_y_min);
     const float road_min = active_map_->road_y_min + std::min(14.0f, road_span * 0.10f);
-    const float road_max = std::max(road_min, active_map_->road_y_max - std::min(72.0f, road_span * 0.25f));
+    const float road_max = std::max(road_min, active_map_->road_y_max - std::min(80.0f, road_span * 0.25f));
     const float span_y = road_max - road_min;
 
     // Place a diverse showcase of every registered infected type across varied depths

@@ -5,7 +5,7 @@ music_calm_playlist: map_night_calm
 music_horde_playlist: map_night_horde
 width: 5760.0
 road_y_min: 760.0
-road_y_max: 1060.0
+road_y_max: 1110.0
 circular_wrap: false
 threat:
   spawn_mult: 1.10
@@ -104,4 +104,22 @@ obstacles:
     y: 1015.0
     half_w: 62.0
     half_d: 16.0
+    blocks_bullets: true
+  - kind: wheels_flat
+    x: 1440.0
+    y: 1072.0
+    half_w: 58.0
+    half_d: 15.0
+    blocks_bullets: true
+  - kind: wheels
+    x: 2640.0
+    y: 1080.0
+    half_w: 62.0
+    half_d: 16.0
+    blocks_bullets: true
+  - kind: wheels3
+    x: 5260.0
+    y: 1068.0
+    half_w: 58.0
+    half_d: 15.0
     blocks_bullets: true

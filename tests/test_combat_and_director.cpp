@@ -685,8 +685,9 @@ TEST_CASE("Enemy spawns span the vertical road while staying above the bottom ed
         }
         REQUIRE(count > 0);
         REQUIRE(min_y <= map->road_y_min + 36.0f);
-        REQUIRE(max_y <= map->road_y_max - 68.0f);
-        REQUIRE((max_y - min_y) >= 160.0f);
+        REQUIRE(max_y > 988.0f);
+        REQUIRE(max_y <= map->road_y_max - 76.0f);
+        REQUIRE((max_y - min_y) >= 200.0f);
     };
 
     SECTION("ClearTheZone initial roster spans vertically with bottom clearance") {
@@ -718,7 +719,9 @@ TEST_CASE("MatchSpawner builds deterministic initial spawn plans and respects ro
     const float y_low = enemy_spawn_y(*map, 0.0f);
     const float y_high = enemy_spawn_y(*map, 1.0f);
     REQUIRE(y_low >= map->road_y_min);
-    REQUIRE(y_high <= map->road_y_max - 68.0f);
+    REQUIRE(y_high == Catch::Approx(map->road_y_max - 80.0f));
+    REQUIRE(y_high > 1000.0f);
+    REQUIRE(y_high <= 1035.0f);
     REQUIRE(y_high > y_low);
 
     const auto& normal_preset = registry.difficulty_preset(static_cast<std::size_t>(Difficulty::Normal));

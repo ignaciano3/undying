@@ -5,7 +5,7 @@ music_calm_playlist: map_industrial_calm
 music_horde_playlist: map_industrial_horde
 width: 5760.0
 road_y_min: 760.0
-road_y_max: 1060.0
+road_y_max: 1110.0
 circular_wrap: false
 threat:
   spawn_mult: 1.25
@@ -106,4 +106,22 @@ obstacles:
     y: 1015.0
     half_w: 112.0
     half_d: 17.0
+    blocks_bullets: false
+  - kind: cracks2
+    x: 1460.0
+    y: 1070.0
+    half_w: 120.0
+    half_d: 18.0
+    blocks_bullets: false
+  - kind: cracks1
+    x: 3320.0
+    y: 1082.0
+    half_w: 112.0
+    half_d: 17.0
+    blocks_bullets: false
+  - kind: cracks2
+    x: 5340.0
+    y: 1072.0
+    half_w: 120.0
+    half_d: 18.0
     blocks_bullets: false

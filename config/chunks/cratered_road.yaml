@@ -4,7 +4,7 @@ theme_dir: media/backgrounds/War2
 mood: Bright
 width: 1920.0
 road_y_min: 760.0
-road_y_max: 1060.0
+road_y_max: 1110.0
 loot_anchor_count: 2
 obstacles:
   - kind: cracks1
@@ -18,4 +18,10 @@ obstacles:
     y: 980.0
     half_w: 76.0
     half_d: 18.0
+    blocks_bullets: false
+  - kind: cracks1
+    x: 1000.0
+    y: 1074.0
+    half_w: 88.0
+    half_d: 17.0
     blocks_bullets: false

@@ -4,6 +4,6 @@ theme_dir: media/backgrounds/War1
 mood: Bright
 width: 1280.0
 road_y_min: 760.0
-road_y_max: 1060.0
+road_y_max: 1110.0
 loot_anchor_count: 3
 obstacles: []

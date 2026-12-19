@@ -10,7 +10,7 @@ struct Camera25D {
     float y = 0.0f;
     float map_width = 2880.0f;
     float road_y_min = 760.0f;
-    float road_y_max = 1060.0f;
+    float road_y_max = 1110.0f;
     bool circular_wrap = false;
     bool vertical_follow_enabled = true;
 

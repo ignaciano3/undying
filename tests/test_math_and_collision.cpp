@@ -137,6 +137,21 @@ TEST_CASE("Camera25D trauma caps gunfire barrage with diminishing returns and de
     REQUIRE(cam.shake_offset_y == Catch::Approx(0.0f));
 }
 
+TEST_CASE("Camera25D vertical follow anchors expanded road band inside the 1080p viewport", "[client][camera]") {
+    undying::client::Camera25D cam;
+    REQUIRE(cam.road_y_min == Catch::Approx(760.0f));
+    REQUIRE(cam.road_y_max == Catch::Approx(1110.0f));
+
+    REQUIRE(cam.desired_y_for(cam.road_y_min) == Catch::Approx(-80.0f));
+    const float bottom_cam_y = cam.desired_y_for(cam.road_y_max);
+    REQUIRE(bottom_cam_y == Catch::Approx(50.0f));
+    REQUIRE((cam.road_y_max - bottom_cam_y) == Catch::Approx(1060.0f));
+
+    cam.vertical_follow_enabled = false;
+    REQUIRE(cam.desired_y_for(cam.road_y_min) == Catch::Approx(0.0f));
+    REQUIRE(cam.desired_y_for(cam.road_y_max) == Catch::Approx(0.0f));
+}
+
 TEST_CASE("repeat_map_horizontally tiles maps with mirrored odd tiles and preserves walkability",
           "[math][world][spatial]") {
     MapDef base;

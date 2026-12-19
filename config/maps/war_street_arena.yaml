@@ -5,7 +5,7 @@ music_calm_playlist: map_street_calm
 music_horde_playlist: map_street_horde
 width: 5760.0
 road_y_min: 760.0
-road_y_max: 1060.0
+road_y_max: 1110.0
 circular_wrap: false
 threat:
   spawn_mult: 1.00
@@ -86,4 +86,22 @@ obstacles:
     y: 1015.0
     half_w: 88.0
     half_d: 16.0
+    blocks_bullets: false
+  - kind: crater3
+    x: 1320.0
+    y: 1068.0
+    half_w: 84.0
+    half_d: 17.0
+    blocks_bullets: false
+  - kind: crater1
+    x: 2420.0
+    y: 1082.0
+    half_w: 88.0
+    half_d: 18.0
+    blocks_bullets: false
+  - kind: crater2
+    x: 4380.0
+    y: 1072.0
+    half_w: 92.0
+    half_d: 18.0
     blocks_bullets: false

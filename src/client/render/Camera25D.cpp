@@ -11,7 +11,8 @@ float Camera25D::desired_y_for(float target_y) const noexcept {
     }
     const float t = std::clamp((target_y - road_y_min) / (road_y_max - road_y_min), 0.0f, 1.0f);
     const float min_cam_y = std::clamp(road_y_min - 840.0f, -110.0f, 0.0f);
-    const float max_cam_y = std::max(48.0f, road_y_max - 1012.0f);
+    constexpr float kBottomEdgeClearance = 20.0f;
+    const float max_cam_y = std::max(0.0f, road_y_max - (kVirtualHeight - kBottomEdgeClearance));
     return min_cam_y + (max_cam_y - min_cam_y) * t;
 }
 

@@ -207,17 +207,33 @@ TEST_CASE("ContentRegistry loads all modular YAML manifests deterministically", 
         REQUIRE(reg_a.gameplay_config().min_depth_scale < 0.80f);
         REQUIRE(reg_a.gameplay_config().ammo_resupply_interval_sec == Catch::Approx(60.0f));
         for (const auto& m : reg_a.maps()) {
-            REQUIRE((m.road_y_max - m.road_y_min) >= 280.0f);
+            REQUIRE((m.road_y_max - m.road_y_min) >= 340.0f);
             REQUIRE(largest_walkable_gap(m.width, m.road_y_min, m.road_y_max, m.obstacles) >= 50.0f);
+            int bottom_obs = 0;
+            for (const auto& o : m.obstacles) {
+                if (o.y >= 1040.0f) {
+                    ++bottom_obs;
+                }
+            }
+            REQUIRE(bottom_obs >= 3);
         }
         for (const auto& c : reg_a.chunks()) {
-            REQUIRE((c.road_y_max - c.road_y_min) >= 280.0f);
+            REQUIRE((c.road_y_max - c.road_y_min) >= 340.0f);
             REQUIRE(largest_walkable_gap(c.width, c.road_y_min, c.road_y_max, c.obstacles) >= 50.0f);
+            if (c.role != "safe_room_start") {
+                int bottom_obs = 0;
+                for (const auto& o : c.obstacles) {
+                    if (o.y >= 1040.0f) {
+                        ++bottom_obs;
+                    }
+                }
+                REQUIRE(bottom_obs >= 1);
+            }
         }
-        REQUIRE(reg_a.find_map("war_street_arena")->obstacles.size() == 7);
-        REQUIRE(reg_a.find_map("war_night_arena")->obstacles.size() == 10);
-        REQUIRE(reg_a.find_map("war_industrial_arena")->obstacles.size() == 11);
-        REQUIRE(reg_a.find_map("war_sunset_arena")->obstacles.size() == 13);
+        REQUIRE(reg_a.find_map("war_street_arena")->obstacles.size() == 10);
+        REQUIRE(reg_a.find_map("war_night_arena")->obstacles.size() == 13);
+        REQUIRE(reg_a.find_map("war_industrial_arena")->obstacles.size() == 14);
+        REQUIRE(reg_a.find_map("war_sunset_arena")->obstacles.size() == 16);
 
         std::vector<ObstaclePlacement> blocking = {
             ObstaclePlacement{"crater", 3400.0f, 980.0f, 80.0f, 120.0f, false}};

@@ -4,7 +4,7 @@ theme_dir: media/backgrounds/War4
 mood: Pale
 width: 1920.0
 road_y_min: 760.0
-road_y_max: 1060.0
+road_y_max: 1110.0
 loot_anchor_count: 4
 obstacles:
   - kind: wheels
@@ -12,4 +12,10 @@ obstacles:
     y: 905.0
     half_w: 58.0
     half_d: 16.0
+    blocks_bullets: true
+  - kind: wheels_flat
+    x: 620.0
+    y: 1076.0
+    half_w: 58.0
+    half_d: 15.0
     blocks_bullets: true

@@ -9,7 +9,7 @@ namespace undying {
 
 struct DepthBand {
     float road_y_min = 760.0f;
-    float road_y_max = 1060.0f;
+    float road_y_max = 1110.0f;
     float min_scale = 0.74f;
     float max_scale = 1.08f;
 

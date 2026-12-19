@@ -207,9 +207,10 @@ void thin_and_guarantee_pickups(net::GameMode mode, const DifficultyPreset& pres
 float enemy_spawn_y(const MapDef& map, float unit_frac) noexcept {
     const float road_span = std::max(0.0f, map.road_y_max - map.road_y_min);
     const float top_margin = std::min(14.0f, road_span * 0.10f);
-    // Reserve bottom clearance so spawned zombies stay fully visible even when the vertical
-    // camera pans up toward the far curb (camera_.y = -80px).
-    const float bottom_margin = std::min(72.0f, road_span * 0.25f);
+    // Reserve 80px below road_y_max (max spawn Y = 1030 on standard 760..1110 maps) to extend
+    // spawns deeper while keeping even crouched Jumpers clearly visible above the bottom viewport
+    // edge when the vertical camera pans up toward the far curb (camera_.y = -80px).
+    const float bottom_margin = std::min(80.0f, road_span * 0.25f);
     const float y_min = map.road_y_min + top_margin;
     const float y_max = std::max(y_min, map.road_y_max - bottom_margin);
     return y_min + (y_max - y_min) * std::clamp(unit_frac, 0.0f, 1.0f);
