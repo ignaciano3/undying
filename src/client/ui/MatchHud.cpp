@@ -6,6 +6,8 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cfloat>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 
@@ -53,6 +55,343 @@ bool draw_hud_icon(const TextureEntry* tex, float target_h) {
     const ImTextureID tid = static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(tex->texture));
     ImGui::Image(tid, ImVec2(target_h * aspect, target_h));
     return true;
+}
+
+enum class SlotVectorIcon {
+    None,
+    EmptyHeal,
+    Shove,
+};
+
+struct HudSlotSpec {
+    const char* keycap = "";
+    const char* caption = "";
+    const TextureEntry* icon = nullptr;
+    SlotVectorIcon vector_icon = SlotVectorIcon::None;
+    const char* badge_text = "";
+    ImU32 badge_col = IM_COL32(235, 240, 246, 255);
+    const char* cooldown_text = "";
+    float cooldown_frac = 0.0f;
+    float charge_frac = 0.0f;
+    ImU32 border_col = IM_COL32(110, 120, 134, 180);
+    float border_thickness = 1.2f;
+    ImU32 icon_tint = IM_COL32(255, 255, 255, 255);
+    ImU32 caption_col = IM_COL32(175, 185, 198, 220);
+    bool highlighted = false;
+    bool dimmed = false;
+};
+
+struct LoadoutHudIcons {
+    const TextureEntry* weapon = nullptr;
+    const TextureEntry* item = nullptr;
+    const TextureEntry* frag = nullptr;
+    const TextureEntry* smoke = nullptr;
+    const TextureEntry* airstrike = nullptr;
+};
+
+void draw_empty_heal_icon(ImDrawList* dl, ImVec2 center, float radius, ImU32 col) {
+    const float arm = radius * 0.85f;
+    const float half_thick = radius * 0.17f;
+    dl->AddRectFilled(ImVec2(center.x - half_thick, center.y - arm),
+                      ImVec2(center.x + half_thick, center.y + arm), col, 2.0f);
+    dl->AddRectFilled(ImVec2(center.x - arm, center.y - half_thick),
+                      ImVec2(center.x + arm, center.y + half_thick), col, 2.0f);
+}
+
+void draw_shove_icon(ImDrawList* dl, ImVec2 center, float radius, ImU32 col) {
+    const float bar_half_h = radius * 0.575f;
+    dl->AddRectFilled(ImVec2(center.x - radius * 0.65f, center.y - bar_half_h),
+                      ImVec2(center.x - radius * 0.30f, center.y + bar_half_h), col, 2.0f);
+
+    const float chev_h = radius * 0.46f;
+    const float x1 = center.x + radius * 0.12f;
+    const float dx1 = radius * 0.30f;
+    dl->AddLine(ImVec2(x1 - dx1, center.y - chev_h), ImVec2(x1, center.y), col, 2.4f);
+    dl->AddLine(ImVec2(x1, center.y), ImVec2(x1 - dx1, center.y + chev_h), col, 2.4f);
+
+    const float x2 = center.x + radius * 0.56f;
+    const float dx2 = radius * 0.24f;
+    const float chev_h2 = radius * 0.38f;
+    dl->AddLine(ImVec2(x2 - dx2, center.y - chev_h2), ImVec2(x2, center.y), col, 1.8f);
+    dl->AddLine(ImVec2(x2, center.y), ImVec2(x2 - dx2, center.y + chev_h2), col, 1.8f);
+}
+
+void draw_hud_slot(const HudSlotSpec& slot, float slot_size = 62.0f) {
+    ImGui::Dummy(ImVec2(slot_size, slot_size + 18.0f));
+    const ImVec2 box_min = ImGui::GetItemRectMin();
+    const ImVec2 box_max(box_min.x + slot_size, box_min.y + slot_size);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+
+    const ImU32 bg_col = slot.highlighted
+                             ? IM_COL32(34, 43, 56, 238)
+                             : (slot.dimmed ? IM_COL32(15, 18, 24, 165) : IM_COL32(22, 27, 36, 222));
+    dl->AddRectFilled(box_min, box_max, bg_col, 6.0f);
+
+    const ImVec2 icon_center(box_min.x + slot_size * 0.5f, box_min.y + slot_size * 0.55f);
+    if (slot.icon && slot.icon->texture && slot.icon->width > 0 && slot.icon->height > 0) {
+        const float max_dim = 30.0f;
+        const float iw = static_cast<float>(slot.icon->width);
+        const float ih = static_cast<float>(slot.icon->height);
+        const float scale = std::min(max_dim / iw, max_dim / ih);
+        const float dw = iw * scale;
+        const float dh = ih * scale;
+        const ImVec2 p0(icon_center.x - dw * 0.5f, icon_center.y - dh * 0.5f);
+        const ImVec2 p1(icon_center.x + dw * 0.5f, icon_center.y + dh * 0.5f);
+        const ImTextureID tid = static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(slot.icon->texture));
+        dl->AddImage(tid, p0, p1, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), slot.icon_tint);
+    } else if (slot.vector_icon == SlotVectorIcon::EmptyHeal) {
+        draw_empty_heal_icon(dl, icon_center, 12.0f, slot.icon_tint);
+    } else if (slot.vector_icon == SlotVectorIcon::Shove) {
+        draw_shove_icon(dl, icon_center, 13.0f, slot.icon_tint);
+    }
+
+    if (slot.cooldown_frac > 0.001f) {
+        const float cd_h = (slot_size - 2.0f) * std::clamp(slot.cooldown_frac, 0.0f, 1.0f);
+        const float cd_top = box_max.y - 1.0f - cd_h;
+        dl->AddRectFilled(ImVec2(box_min.x + 1.0f, cd_top), ImVec2(box_max.x - 1.0f, box_max.y - 1.0f),
+                          IM_COL32(8, 10, 14, 175), 5.0f);
+        dl->AddLine(ImVec2(box_min.x + 2.0f, cd_top), ImVec2(box_max.x - 2.0f, cd_top),
+                    IM_COL32(215, 228, 245, 165), 1.5f);
+    }
+
+    if (slot.charge_frac > 0.001f) {
+        const float bar_w = (slot_size - 6.0f) * std::clamp(slot.charge_frac, 0.0f, 1.0f);
+        dl->AddRectFilled(ImVec2(box_min.x + 3.0f, box_max.y - 6.0f),
+                          ImVec2(box_min.x + 3.0f + bar_w, box_max.y - 2.0f), slot.border_col, 2.0f);
+    }
+
+    dl->AddRect(box_min, box_max, slot.border_col, 6.0f, 0, slot.border_thickness);
+
+    if (slot.keycap && slot.keycap[0] != '\0') {
+        const ImVec2 key_sz = ImGui::CalcTextSize(slot.keycap);
+        const ImVec2 kp0(box_min.x + 3.0f, box_min.y + 3.0f);
+        const ImVec2 kp1(kp0.x + key_sz.x + 6.0f, kp0.y + key_sz.y + 1.0f);
+        const ImU32 kp_bg = slot.highlighted ? IM_COL32(44, 56, 74, 245) : IM_COL32(14, 17, 22, 220);
+        const ImU32 kp_fg = slot.highlighted ? IM_COL32(250, 252, 255, 255) : IM_COL32(175, 186, 200, 215);
+        dl->AddRectFilled(kp0, kp1, kp_bg, 3.0f);
+        dl->AddRect(kp0, kp1, IM_COL32(95, 110, 130, 160), 3.0f);
+        dl->AddText(ImVec2(kp0.x + 3.0f, kp0.y + 0.5f), kp_fg, slot.keycap);
+    }
+
+    if (slot.badge_text && slot.badge_text[0] != '\0') {
+        const ImVec2 badge_sz = ImGui::CalcTextSize(slot.badge_text);
+        const ImVec2 bp1(box_max.x - 3.0f, box_max.y - 3.0f);
+        const ImVec2 bp0(bp1.x - badge_sz.x - 6.0f, bp1.y - badge_sz.y - 2.0f);
+        dl->AddRectFilled(bp0, bp1, IM_COL32(10, 12, 16, 225), 3.0f);
+        dl->AddText(ImVec2(bp0.x + 3.0f, bp0.y + 1.0f), slot.badge_col, slot.badge_text);
+    }
+
+    if (slot.cooldown_text && slot.cooldown_text[0] != '\0') {
+        ImFont* font = ImGui::GetFont();
+        const float cd_font_size = ImGui::GetFontSize() * 1.25f;
+        const ImVec2 cd_sz = font->CalcTextSizeA(cd_font_size, FLT_MAX, 0.0f, slot.cooldown_text);
+        const ImVec2 cd_pos(box_min.x + (slot_size - cd_sz.x) * 0.5f, box_min.y + (slot_size - cd_sz.y) * 0.5f);
+        dl->AddText(font, cd_font_size, ImVec2(cd_pos.x + 1.0f, cd_pos.y + 1.0f), IM_COL32(0, 0, 0, 220),
+                    slot.cooldown_text);
+        dl->AddText(font, cd_font_size, cd_pos, IM_COL32(255, 245, 225, 255), slot.cooldown_text);
+    }
+
+    if (slot.caption && slot.caption[0] != '\0') {
+        const ImVec2 cap_sz = ImGui::CalcTextSize(slot.caption);
+        dl->AddText(ImVec2(box_min.x + (slot_size - cap_sz.x) * 0.5f, box_max.y + 3.0f), slot.caption_col,
+                    slot.caption);
+    }
+}
+
+void draw_loadout_panel(const ImVec2& vp_size, const ContentRegistry& registry, const net::NetEntityState& st,
+                        const SoldierDef& sdef, const WeaponDef* wdef, const LoadoutHudIcons& icons,
+                        bool charging_throw, float throw_charge_sec) {
+    const bool is_airstrike = (sdef.signature_skill_id == "airstrike");
+
+    ImGui::SetNextWindowPos(ImVec2(16.0f, vp_size.y - 16.0f), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
+    ImGui::SetNextWindowBgAlpha(0.82f);
+    ImGui::Begin("##LoadoutHUD", nullptr, kHudFlags);
+
+    // Row 1: Weapon & Ammo Header
+    if (draw_hud_icon(icons.weapon, 26.0f)) {
+        ImGui::SameLine(0.0f, 8.0f);
+        ImGui::AlignTextToFramePadding();
+    }
+    ImGui::TextUnformatted(wdef ? wdef->display_name.c_str() : "Weapon");
+    ImGui::SameLine(0.0f, 8.0f);
+    ImGui::TextColored(st.using_sidearm ? ImVec4(0.55f, 0.85f, 1.0f, 1.0f) : ImVec4(0.76f, 0.82f, 0.88f, 1.0f),
+                       "[Q] %s", st.using_sidearm ? "2/2" : "1/2");
+
+    const float ammo_frac =
+        wdef ? std::clamp(static_cast<float>(st.mag_ammo) / static_cast<float>(std::max(1, wdef->magazine_capacity)),
+                          0.0f, 1.0f)
+             : 0.0f;
+    const bool low_ammo = wdef && ammo_frac <= 0.25f;
+    const std::string reserve_str = st.reserve_ammo < 0 ? "INF" : std::to_string(st.reserve_ammo);
+
+    ImGui::SetWindowFontScale(1.55f);
+    if (low_ammo) {
+        ImGui::TextColored(ImVec4(1.0f, 0.30f, 0.30f, 1.0f), "%d / %s", static_cast<int>(st.mag_ammo),
+                           reserve_str.c_str());
+    } else {
+        ImGui::Text("%d / %s", static_cast<int>(st.mag_ammo), reserve_str.c_str());
+    }
+    ImGui::SetWindowFontScale(1.0f);
+
+    if (st.mag_ammo == 0) {
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.20f, 1.0f), "Press R to reload");
+    }
+
+    const float bar_w = is_airstrike ? 210.0f : 272.0f;
+    ImGui::Dummy(ImVec2(bar_w, 6.0f));
+    {
+        const ImVec2 b0 = ImGui::GetItemRectMin();
+        const ImVec2 b1(b0.x + bar_w, b0.y + 5.0f);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(b0, b1, IM_COL32(18, 22, 28, 220), 2.5f);
+        if (ammo_frac > 0.001f) {
+            const ImU32 fill_col = ammo_frac <= 0.25f
+                                       ? IM_COL32(235, 72, 72, 255)
+                                       : (ammo_frac <= 0.50f ? IM_COL32(238, 185, 62, 255)
+                                                             : IM_COL32(78, 212, 168, 255));
+            dl->AddRectFilled(b0, ImVec2(b0.x + bar_w * ammo_frac, b1.y), fill_col, 2.5f);
+        }
+    }
+    ImGui::Dummy(ImVec2(0.0f, 4.0f));
+
+    // Row 2: Hotbar Slots
+    HudSlotSpec item_slot;
+    item_slot.keycap = "H";
+    if (st.consumable == net::NetConsumableKind::Medkit) {
+        item_slot.icon = icons.item;
+        item_slot.caption = "Medkit";
+        item_slot.border_col = IM_COL32(95, 220, 125, 235);
+        item_slot.border_thickness = 1.6f;
+        item_slot.caption_col = IM_COL32(215, 235, 220, 240);
+    } else if (st.consumable == net::NetConsumableKind::PainPills) {
+        item_slot.icon = icons.item;
+        item_slot.caption = "Pills";
+        item_slot.border_col = IM_COL32(95, 200, 245, 235);
+        item_slot.border_thickness = 1.6f;
+        item_slot.caption_col = IM_COL32(210, 232, 245, 240);
+    } else {
+        item_slot.vector_icon = SlotVectorIcon::EmptyHeal;
+        item_slot.caption = "Heal";
+        item_slot.dimmed = true;
+        item_slot.icon_tint = IM_COL32(130, 145, 160, 85);
+        item_slot.border_col = IM_COL32(82, 92, 106, 125);
+        item_slot.caption_col = IM_COL32(130, 140, 152, 155);
+    }
+    draw_hud_slot(item_slot);
+
+    ImGui::SameLine(0.0f, 10.0f);
+
+    char cd_buf[16]{};
+    char frag_buf[16]{};
+    char smoke_buf[16]{};
+    if (is_airstrike) {
+        const bool ready = (st.skill_cooldown <= 0.05f);
+        HudSlotSpec strike_slot;
+        strike_slot.keycap = "G";
+        strike_slot.caption = "Strike";
+        strike_slot.icon = icons.airstrike;
+        if (ready) {
+            strike_slot.highlighted = true;
+            strike_slot.border_col = IM_COL32(255, 185, 65, 255);
+            strike_slot.border_thickness = 2.0f;
+            strike_slot.caption_col = IM_COL32(250, 230, 185, 245);
+        } else {
+            const float max_cd = std::max(0.1f, sdef.skill_cooldown_sec);
+            std::snprintf(cd_buf, sizeof(cd_buf), "%ds", static_cast<int>(std::ceil(st.skill_cooldown)));
+            strike_slot.dimmed = true;
+            strike_slot.icon_tint = IM_COL32(170, 175, 185, 115);
+            strike_slot.cooldown_frac = std::clamp(st.skill_cooldown / max_cd, 0.0f, 1.0f);
+            strike_slot.cooldown_text = cd_buf;
+            strike_slot.border_col = IM_COL32(115, 105, 90, 165);
+            strike_slot.caption_col = IM_COL32(155, 150, 140, 180);
+        }
+        draw_hud_slot(strike_slot);
+    } else {
+        const float charge_frac = charging_throw ? std::clamp(throw_charge_sec / kMaxThrowChargeSec, 0.0f, 1.0f) : 0.0f;
+
+        {
+            const bool selected = !st.selected_smoke;
+            const bool has_any = st.frag_grenades > 0;
+            if (has_any) {
+                std::snprintf(frag_buf, sizeof(frag_buf), "x%u", static_cast<unsigned>(st.frag_grenades));
+            } else {
+                std::snprintf(frag_buf, sizeof(frag_buf), "0");
+            }
+            HudSlotSpec frag_slot;
+            frag_slot.keycap = selected ? "G" : "Tab";
+            frag_slot.caption = "Frag";
+            frag_slot.icon = icons.frag;
+            frag_slot.badge_text = frag_buf;
+            frag_slot.badge_col = has_any ? (selected ? IM_COL32(255, 235, 170, 255) : IM_COL32(220, 226, 234, 225))
+                                          : IM_COL32(190, 105, 105, 200);
+            frag_slot.highlighted = selected;
+            frag_slot.dimmed = !has_any && !selected;
+            frag_slot.border_col = selected ? IM_COL32(250, 208, 82, 255) : IM_COL32(95, 105, 118, 145);
+            frag_slot.border_thickness = selected ? 2.0f : 1.1f;
+            frag_slot.icon_tint =
+                has_any ? (selected ? IM_COL32(255, 255, 255, 255) : IM_COL32(215, 220, 228, 165))
+                        : IM_COL32(150, 155, 165, 85);
+            frag_slot.caption_col = selected ? IM_COL32(250, 232, 175, 245) : IM_COL32(155, 165, 178, 185);
+            frag_slot.charge_frac = selected ? charge_frac : 0.0f;
+            draw_hud_slot(frag_slot);
+        }
+
+        ImGui::SameLine(0.0f, 4.0f);
+
+        {
+            const bool selected = st.selected_smoke;
+            const bool has_any = st.smoke_grenades > 0;
+            if (has_any) {
+                std::snprintf(smoke_buf, sizeof(smoke_buf), "x%u", static_cast<unsigned>(st.smoke_grenades));
+            } else {
+                std::snprintf(smoke_buf, sizeof(smoke_buf), "0");
+            }
+            HudSlotSpec smoke_slot;
+            smoke_slot.keycap = selected ? "G" : "Tab";
+            smoke_slot.caption = "Smoke";
+            smoke_slot.icon = icons.smoke;
+            smoke_slot.badge_text = smoke_buf;
+            smoke_slot.badge_col = has_any ? (selected ? IM_COL32(185, 235, 255, 255) : IM_COL32(220, 226, 234, 225))
+                                           : IM_COL32(190, 105, 105, 200);
+            smoke_slot.highlighted = selected;
+            smoke_slot.dimmed = !has_any && !selected;
+            smoke_slot.border_col = selected ? IM_COL32(110, 215, 255, 255) : IM_COL32(95, 105, 118, 145);
+            smoke_slot.border_thickness = selected ? 2.0f : 1.1f;
+            smoke_slot.icon_tint =
+                has_any ? (selected ? IM_COL32(255, 255, 255, 255) : IM_COL32(215, 220, 228, 165))
+                        : IM_COL32(150, 155, 165, 85);
+            smoke_slot.caption_col = selected ? IM_COL32(185, 230, 250, 245) : IM_COL32(155, 165, 178, 185);
+            smoke_slot.charge_frac = selected ? charge_frac : 0.0f;
+            draw_hud_slot(smoke_slot);
+        }
+    }
+
+    ImGui::SameLine(0.0f, 10.0f);
+
+    {
+        const bool ready = (st.shove_cooldown <= 0.05f);
+        HudSlotSpec shove_slot;
+        shove_slot.keycap = "K/F";
+        shove_slot.caption = "Shove";
+        shove_slot.vector_icon = SlotVectorIcon::Shove;
+        if (ready) {
+            shove_slot.border_col = IM_COL32(180, 210, 240, 225);
+            shove_slot.border_thickness = 1.5f;
+            shove_slot.icon_tint = IM_COL32(230, 242, 255, 245);
+            shove_slot.caption_col = IM_COL32(215, 228, 242, 240);
+        } else {
+            const float max_cd = std::max(0.05f, registry.gameplay_config().shove_cooldown_sec);
+            shove_slot.dimmed = true;
+            shove_slot.icon_tint = IM_COL32(155, 168, 182, 115);
+            shove_slot.cooldown_frac = std::clamp(st.shove_cooldown / max_cd, 0.0f, 1.0f);
+            shove_slot.border_col = IM_COL32(95, 108, 124, 150);
+            shove_slot.caption_col = IM_COL32(145, 155, 168, 175);
+        }
+        draw_hud_slot(shove_slot);
+    }
+
+    ImGui::End();
 }
 
 void draw_objective_banner(const ImVec2& vp_size, net::GameMode active_mode, const net::WorldSnapshotMsg* snap) {
@@ -444,82 +783,25 @@ void MatchHud::render(const ContentRegistry& registry, TextureCache& textures, R
 
     // Bottom-Left Loadout Panel
     if (local_state && local_sdef) {
-        ImGui::SetNextWindowPos(ImVec2(16.0f, vp_size.y - 16.0f), ImGuiCond_Always, ImVec2(0.0f, 1.0f));
-        ImGui::SetNextWindowBgAlpha(0.78f);
-        ImGui::Begin("##LoadoutHUD", nullptr, kHudFlags);
-
         const WeaponDef* wdef = registry.find_weapon(
             local_state->using_sidearm ? local_sdef->sidearm_weapon_id : local_sdef->primary_weapon_id);
+        LoadoutHudIcons icons;
         if (wdef) {
-            if (draw_hud_icon(get_icon(textures, "media/ui/weapon_" + wdef->id + ".png"), 30.0f)) {
-                ImGui::SameLine(0.0f, 8.0f);
-                ImGui::AlignTextToFramePadding();
-            }
+            icons.weapon = get_icon(textures, "media/ui/weapon_" + wdef->id + ".png");
         }
-        ImGui::Text("Weapon [Q]: %s", wdef ? wdef->display_name.c_str() : "Weapon");
-
-        const bool low_ammo =
-            wdef && static_cast<float>(local_state->mag_ammo) <= static_cast<float>(wdef->magazine_capacity) * 0.25f;
-        const std::string reserve_str =
-            local_state->reserve_ammo < 0 ? "INF" : std::to_string(local_state->reserve_ammo);
-
-        ImGui::SetWindowFontScale(1.6f);
-        if (low_ammo) {
-            ImGui::TextColored(ImVec4(1.0f, 0.30f, 0.30f, 1.0f), "%d / %s",
-                               static_cast<int>(local_state->mag_ammo), reserve_str.c_str());
-        } else {
-            ImGui::Text("%d / %s", static_cast<int>(local_state->mag_ammo), reserve_str.c_str());
-        }
-        ImGui::SetWindowFontScale(1.0f);
-
-        if (local_state->mag_ammo == 0) {
-            ImGui::SameLine();
-            ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.20f, 1.0f), "Press R to reload");
-        }
-
-        const TextureEntry* item_icon = nullptr;
         if (local_state->consumable == net::NetConsumableKind::Medkit) {
-            item_icon = get_icon(textures, "media/pickups/medkit.png");
+            icons.item = get_icon(textures, "media/pickups/medkit.png");
         } else if (local_state->consumable == net::NetConsumableKind::PainPills) {
-            item_icon = get_icon(textures, "media/pickups/pain_pills.png");
+            icons.item = get_icon(textures, "media/pickups/pain_pills.png");
         }
-        if (draw_hud_icon(item_icon, 22.0f)) {
-            ImGui::SameLine(0.0f, 6.0f);
-        }
-        ImGui::Text("Item [H]: %s", std::string(net::net_consumable_name(local_state->consumable)).c_str());
-
-        const char* shove_status = local_state->shove_cooldown <= 0.05f ? "READY" : "Cooling";
         if (local_sdef->signature_skill_id == "airstrike") {
-            const std::string strike_status =
-                local_state->skill_cooldown <= 0.05f
-                    ? "READY"
-                    : (std::to_string(static_cast<int>(local_state->skill_cooldown) + 1) + "s");
-            if (draw_hud_icon(get_icon(textures, "media/projectiles/airstrike_bomb.png"), 22.0f)) {
-                ImGui::SameLine(0.0f, 6.0f);
-            }
-            ImGui::Text("Airstrike [G]: %s  |  Shove [K/F]: %s", strike_status.c_str(), shove_status);
+            icons.airstrike = get_icon(textures, "media/projectiles/airstrike_bomb.png");
         } else {
-            ImGui::TextUnformatted("Grenades [G | Tab/C]:");
-            ImGui::SameLine(0.0f, 6.0f);
-            if (draw_hud_icon(get_icon(textures, "media/projectiles/frag_grenade.png"), 20.0f)) {
-                ImGui::SameLine(0.0f, 4.0f);
-            }
-            const ImVec4 frag_col = !local_state->selected_smoke ? ImVec4(1.0f, 0.92f, 0.45f, 1.0f)
-                                                                 : ImVec4(0.75f, 0.78f, 0.82f, 1.0f);
-            ImGui::TextColored(frag_col, "%s%u", !local_state->selected_smoke ? ">" : "",
-                               static_cast<unsigned>(local_state->frag_grenades));
-            ImGui::SameLine(0.0f, 10.0f);
-            if (draw_hud_icon(get_icon(textures, "media/projectiles/smoke_grenade.png"), 20.0f)) {
-                ImGui::SameLine(0.0f, 4.0f);
-            }
-            const ImVec4 smoke_col = local_state->selected_smoke ? ImVec4(0.65f, 0.88f, 1.0f, 1.0f)
-                                                                 : ImVec4(0.75f, 0.78f, 0.82f, 1.0f);
-            ImGui::TextColored(smoke_col, "%s%u", local_state->selected_smoke ? ">" : "",
-                               static_cast<unsigned>(local_state->smoke_grenades));
-            ImGui::SameLine(0.0f, 10.0f);
-            ImGui::Text("|  Shove [K/F]: %s", shove_status);
+            icons.frag = get_icon(textures, "media/projectiles/frag_grenade.png");
+            icons.smoke = get_icon(textures, "media/projectiles/smoke_grenade.png");
         }
-        ImGui::End();
+        draw_loadout_panel(vp_size, registry, *local_state, *local_sdef, wdef, icons, charging_throw,
+                           throw_charge_sec);
     }
 
     // Bottom-Right Tiny Hint

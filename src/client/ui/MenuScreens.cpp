@@ -222,6 +222,15 @@ void draw_create_match_ui(MenuContext& ctx) {
 
     const char* mode_names[] = {"Clear the Zone", "Survival", "Campaign"};
     ImGui::Combo("Game Mode", &ctx.state.create_mode_idx, mode_names, 3);
+    ctx.state.create_mode_idx = std::clamp(ctx.state.create_mode_idx, 0, 2);
+    const std::string_view mode_desc =
+        net::game_mode_description(static_cast<net::GameMode>(ctx.state.create_mode_idx));
+    if (!mode_desc.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("%.*s", static_cast<int>(mode_desc.size()), mode_desc.data());
+        ImGui::PopStyleColor();
+        ImGui::Spacing();
+    }
 
     if (!ctx.registry.maps().empty()) {
         const int map_count = static_cast<int>(ctx.registry.maps().size());

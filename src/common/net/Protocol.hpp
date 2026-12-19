@@ -74,6 +74,18 @@ constexpr std::string_view game_mode_name(GameMode mode) noexcept {
     return "Unknown";
 }
 
+constexpr std::string_view game_mode_description(GameMode mode) noexcept {
+    switch (mode) {
+        case GameMode::ClearTheZone:
+            return "Push through a fixed infected roster (including a guaranteed Witch) and eliminate every infected in the zone to win.";
+        case GameMode::Survival:
+            return "Hold out against endless escalating AI Director waves with progressive special infected and periodic supply drops. Survive as long as possible.";
+        case GameMode::Campaign:
+            return "Fight through a seeded multi-chunk street run from the Safe Room to the Extraction zone and survive the final holdout to escape.";
+    }
+    return "";
+}
+
 enum class DirectorPhase : std::uint8_t {
     BuildUp = 0,
     Peak = 1,

@@ -308,3 +308,17 @@ TEST_CASE("Lobby and summary expose the match difficulty", "[net][protocol][diff
     REQUIRE(room.build_lobby_state().difficulty == Difficulty::Hard);
     REQUIRE(room.build_summary().difficulty == Difficulty::Hard);
 }
+
+TEST_CASE("GameMode descriptions are non-empty, distinct, and safe on unknown values", "[net][protocol]") {
+    const auto ctz = game_mode_description(GameMode::ClearTheZone);
+    const auto surv = game_mode_description(GameMode::Survival);
+    const auto camp = game_mode_description(GameMode::Campaign);
+
+    REQUIRE_FALSE(ctz.empty());
+    REQUIRE_FALSE(surv.empty());
+    REQUIRE_FALSE(camp.empty());
+    REQUIRE(ctz != surv);
+    REQUIRE(ctz != camp);
+    REQUIRE(surv != camp);
+    REQUIRE(game_mode_description(static_cast<GameMode>(99)).empty());
+}
