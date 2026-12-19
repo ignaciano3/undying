@@ -8,7 +8,9 @@ add_executable(undying_tests
     test_bots_pause_pickups.cpp
     test_ai_decoupling.cpp
     test_defeat_cinematic.cpp
+    test_extraction_cinematic.cpp
     ../src/client/net/DefeatCinematic.cpp
+    ../src/client/net/ExtractionCinematic.cpp
     ../src/client/render/Camera25D.cpp
 )
 

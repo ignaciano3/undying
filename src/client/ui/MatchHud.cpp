@@ -571,14 +571,14 @@ void draw_pause_overlay(const ImVec2& vp_size, AudioManager& audio, NetworkClien
 }
 
 void draw_match_over_overlay(const ImVec2& vp_size, net::GameMode active_mode, NetworkClient& net,
-                             const net::WorldSnapshotMsg& snap, float defeat_cinematic_elapsed,
+                             const net::WorldSnapshotMsg& snap, float endgame_cinematic_elapsed,
                              bool& wants_leave_match) {
-    const bool defeat_cinematic = (!snap.victory && defeat_cinematic_elapsed >= 0.0f);
+    const bool has_cinematic = (endgame_cinematic_elapsed >= 0.0f);
     float alpha = 1.0f;
-    if (defeat_cinematic) {
-        constexpr float kFadeDelaySec = 0.85f;
+    if (has_cinematic) {
+        const float fade_delay = snap.victory ? 1.10f : 0.85f;
         constexpr float kFadeDurationSec = 0.65f;
-        alpha = std::clamp((defeat_cinematic_elapsed - kFadeDelaySec) / kFadeDurationSec, 0.0f, 1.0f);
+        alpha = std::clamp((endgame_cinematic_elapsed - fade_delay) / kFadeDurationSec, 0.0f, 1.0f);
         if (alpha <= 0.01f) {
             return;
         }
@@ -586,7 +586,7 @@ void draw_match_over_overlay(const ImVec2& vp_size, net::GameMode active_mode, N
 
     const auto& res = net.match_result();
     const bool is_survival = (active_mode == net::GameMode::Survival);
-    if (defeat_cinematic) {
+    if (has_cinematic) {
         ImGui::SetNextWindowPos(ImVec2(vp_size.x * 0.5f, std::max(24.0f, vp_size.y * 0.04f)), ImGuiCond_Always,
                                 ImVec2(0.5f, 0.0f));
         ImGui::SetNextWindowBgAlpha(0.84f);
@@ -778,13 +778,13 @@ void MatchHud::render(const ContentRegistry& registry, TextureCache& textures, R
                       AudioManager& audio, NetworkClient& net, Camera25D& camera, std::uint32_t match_id,
                       net::GameMode active_mode, const std::vector<HudSoldierView>& soldiers, bool charging_throw,
                       float throw_charge_sec, MatchHudState& state, bool& wants_leave_match,
-                      float defeat_cinematic_elapsed) {
+                      float endgame_cinematic_elapsed) {
     const ImVec2 vp_size = ImGui::GetMainViewport()->Size;
     const auto& snap_opt = net.latest_snapshot();
     const net::WorldSnapshotMsg* snap = snap_opt ? &(*snap_opt) : nullptr;
 
     if (snap && snap->match_over) {
-        draw_match_over_overlay(vp_size, active_mode, net, *snap, defeat_cinematic_elapsed, wants_leave_match);
+        draw_match_over_overlay(vp_size, active_mode, net, *snap, endgame_cinematic_elapsed, wants_leave_match);
         if (state.show_inspector) {
             draw_inspector_window(registry, renderer, audio, net, camera, active_mode, state, wants_leave_match);
         }

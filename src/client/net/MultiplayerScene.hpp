@@ -3,6 +3,7 @@
 #include "audio/AudioManager.hpp"
 #include "content/ContentRegistry.hpp"
 #include "net/DefeatCinematic.hpp"
+#include "net/ExtractionCinematic.hpp"
 #include "net/NetworkClient.hpp"
 #include "render/Renderer25D.hpp"
 #include "render/SceneVisuals.hpp"
@@ -39,6 +40,9 @@ private:
         AnimationPlayer anim;
         net::NetAnimState last_anim = net::NetAnimState::Idle;
         CinematicAnimKind last_cinematic_anim = CinematicAnimKind::Idle;
+        ExtractionSoldierAnim last_extract_soldier_anim = ExtractionSoldierAnim::Idle;
+        ExtractionEnemyAnim last_extract_enemy_anim = ExtractionEnemyAnim::Idle;
+        bool cinematic_hidden = false;
         float base_scale = 2.0f;
         float half_w = 20.0f;
         float half_d = 12.0f;
@@ -56,6 +60,8 @@ private:
     void ingest_snapshot(const net::WorldSnapshotMsg& snap);
     void ingest_combat_events();
     void start_defeat_cinematic(const net::WorldSnapshotMsg& snap);
+    void start_extraction_cinematic(const net::WorldSnapshotMsg& snap);
+    void apply_extraction_events();
     void settle_victory_scene();
 
     const ContentRegistry& registry_;
@@ -90,6 +96,8 @@ private:
     std::vector<net::NetPickupState> pickups_;
     SceneVfx vfx_;
     DefeatCinematic defeat_cinematic_;
+    ExtractionCinematic extraction_cinematic_;
+    std::uint32_t next_smoke_id_ = 0xF0000000u;
     bool match_over_settled_ = false;
 };
 
