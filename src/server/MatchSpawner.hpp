@@ -30,6 +30,7 @@ InitialSpawnPlan build_initial_spawn_plan(net::GameMode mode, const MapDef& map,
                                           const ContentRegistry& registry, const DifficultyPreset& preset,
                                           const ThreatDef& threat, int player_count,
                                           const std::vector<Vec3>& campaign_loot_anchors,
-                                          float initial_pickup_delay_sec, float pickup_stagger_sec);
+                                          float initial_pickup_delay_sec, float pickup_stagger_sec,
+                                          float squad_start_x = 200.0f);
 
 } // namespace undying::server

@@ -19,6 +19,9 @@ friendly_fire_grenade_multiplier: 0.5
 # (2 humans -> every 30s, 4 humans -> every 15s; bots do not count)
 ammo_resupply_interval_sec: 60.0
 
+# Number of horizontal repetitions for Survival arena maps (3 x 5760px = 17,280px)
+survival_map_repeats: 3
+
 # Difficulty presets (easy / normal / hard / nightmare)
 difficulty:
   easy:

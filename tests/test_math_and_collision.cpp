@@ -1,6 +1,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "content/ContentRegistry.hpp"
 #include "math/Projection25D.hpp"
 #include "math/Vec3.hpp"
 #include "render/Camera25D.hpp"
@@ -134,4 +135,53 @@ TEST_CASE("Camera25D trauma caps gunfire barrage with diminishing returns and de
     REQUIRE(cam.trauma == Catch::Approx(0.0f));
     REQUIRE(cam.shake_offset_x == Catch::Approx(0.0f));
     REQUIRE(cam.shake_offset_y == Catch::Approx(0.0f));
+}
+
+TEST_CASE("repeat_map_horizontally tiles maps with mirrored odd tiles and preserves walkability",
+          "[math][world][spatial]") {
+    MapDef base;
+    base.width = 1000.0f;
+    base.road_y_min = 760.0f;
+    base.road_y_max = 1060.0f;
+    base.obstacles.push_back({"crater1", 200.0f, 900.0f, 50.0f, 16.0f, false});
+    base.obstacles.push_back({"crater2", 750.0f, 820.0f, 40.0f, 15.0f, true});
+
+    SECTION("repeats <= 1 leaves width and obstacles unchanged") {
+        const MapDef r1 = repeat_map_horizontally(base, 1);
+        const MapDef r0 = repeat_map_horizontally(base, 0);
+        const MapDef rneg = repeat_map_horizontally(base, -2);
+        for (const MapDef* m : {&r1, &r0, &rneg}) {
+            REQUIRE(m->width == Catch::Approx(base.width));
+            REQUIRE(m->obstacles.size() == base.obstacles.size());
+            REQUIRE(m->obstacles[0].x == Catch::Approx(200.0f));
+            REQUIRE(m->obstacles[1].x == Catch::Approx(750.0f));
+        }
+    }
+
+    SECTION("repeats == 3 triples width and mirrors odd tile obstacles") {
+        const MapDef r3 = repeat_map_horizontally(base, 3);
+        REQUIRE(r3.width == Catch::Approx(3000.0f));
+        REQUIRE(r3.obstacles.size() == 6);
+
+        // Tile 0: unchanged
+        REQUIRE(r3.obstacles[0].x == Catch::Approx(200.0f));
+        REQUIRE(r3.obstacles[1].x == Catch::Approx(750.0f));
+        // Tile 1: mirrored within [1000, 2000]
+        REQUIRE(r3.obstacles[2].x == Catch::Approx(1000.0f + (1000.0f - 200.0f)));
+        REQUIRE(r3.obstacles[3].x == Catch::Approx(1000.0f + (1000.0f - 750.0f)));
+        // Tile 2: shifted by 2 * width
+        REQUIRE(r3.obstacles[4].x == Catch::Approx(2200.0f));
+        REQUIRE(r3.obstacles[5].x == Catch::Approx(2750.0f));
+    }
+
+    SECTION("repeated war_street_arena preserves walkable gap") {
+        ContentRegistry registry;
+        REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+        const MapDef* street = registry.find_map("war_street_arena");
+        REQUIRE(street != nullptr);
+        const MapDef repeated = repeat_map_horizontally(*street, registry.gameplay_config().survival_map_repeats);
+        REQUIRE(repeated.width == Catch::Approx(street->width * registry.gameplay_config().survival_map_repeats));
+        REQUIRE(largest_walkable_gap(repeated.width, repeated.road_y_min, repeated.road_y_max, repeated.obstacles) >=
+                50.0f);
+    }
 }

@@ -2,6 +2,7 @@
 
 #include "MatchSpawner.hpp"
 #include "ai/Navigation.hpp"
+#include "world/MapSpatial.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -239,6 +240,8 @@ bool MatchRoom::start_match(std::string& error_out) {
         campaign_loot_anchors_ = gen.loot_anchors;
         extraction_trigger_x_ = gen.extraction_trigger_x;
         extraction_timer_ = gen.extraction_holdout_sec;
+    } else if (mode_ == net::GameMode::Survival) {
+        active_map_ = repeat_map_horizontally(base_map_, registry_.gameplay_config().survival_map_repeats);
     } else {
         active_map_ = base_map_;
     }
@@ -353,8 +356,9 @@ std::uint32_t MatchRoom::spawn_pickup(net::NetPickupKind kind, float x, float y)
 
 void MatchRoom::spawn_initial_entities() {
     const float road_mid = (active_map_.road_y_min + active_map_.road_y_max) * 0.5f;
+    const float squad_start_x = (mode_ == net::GameMode::Survival) ? (active_map_.width * 0.5f) : 200.0f;
 
-    // Spawn squad cleanly near the left side of the map facing right (safe start zone, no enemies on left)
+    // Spawn squad facing right (centered in Survival for room to kite both ways; left edge in linear modes)
     for (std::size_t i = 0; i < lobby_players_.size(); ++i) {
         const auto& lp = lobby_players_[i];
         const SoldierDef* sdef = registry_.find_soldier(lp.soldier_id);
@@ -370,7 +374,7 @@ void MatchRoom::spawn_initial_entities() {
         actor.content_id = sdef->runtime_id;
         actor.def_id = sdef->id;
 
-        const Vec3 desired{200.0f + static_cast<float>(i) * 68.0f,
+        const Vec3 desired{squad_start_x + static_cast<float>(i) * 68.0f,
                            road_mid + (static_cast<float>(i) - 1.0f) * 28.0f, 0.0f};
         actor.pos = ai::find_clear_spawn(active_map_, desired, sdef->footprint_half_w, sdef->footprint_half_d,
                                          sdef->height);
@@ -402,7 +406,7 @@ void MatchRoom::spawn_initial_entities() {
     const int players = std::max(1, static_cast<int>(lobby_players_.size()));
     const InitialSpawnPlan plan = build_initial_spawn_plan(
         mode_, active_map_, seed_, registry_, preset_, threat_, players, campaign_loot_anchors_,
-        kInitialPickupDelaySec, kPickupStaggerSec);
+        kInitialPickupDelaySec, kPickupStaggerSec, squad_start_x);
     for (const auto& es : plan.enemies) {
         spawn_enemy_at(es.enemy_id, es.pos, false, false);
     }
@@ -428,11 +432,15 @@ void MatchRoom::spawn_from_director(const std::vector<SpawnRequest>& reqs) {
 
     for (std::size_t i = 0; i < reqs.size(); ++i) {
         const auto& req = reqs[i];
-        const float offset = req.from_right_edge ? (980.0f + static_cast<float>(i) * 45.0f)
-                                                 : -(980.0f + static_cast<float>(i) * 45.0f);
-        const float sx = std::clamp(squad_x + offset, 64.0f, active_map_.width - 64.0f);
+        const float dist = 980.0f + static_cast<float>(i) * 45.0f;
+        bool from_right = req.from_right_edge;
+        float sx = std::clamp(squad_x + (from_right ? dist : -dist), 64.0f, active_map_.width - 64.0f);
+        if (std::abs(sx - squad_x) < 550.0f) {
+            from_right = !from_right;
+            sx = std::clamp(squad_x + (from_right ? dist : -dist), 64.0f, active_map_.width - 64.0f);
+        }
         const float sy = enemy_spawn_y(active_map_, static_cast<float>((server_tick_ + i * 29) % 100) / 100.0f);
-        spawn_enemy_at(req.enemy_id, {sx, sy, 0.0f}, !req.from_right_edge, req.alerted, req.hp_mult, req.speed_mult,
+        spawn_enemy_at(req.enemy_id, {sx, sy, 0.0f}, !from_right, req.alerted, req.hp_mult, req.speed_mult,
                        req.damage_mult);
     }
 }

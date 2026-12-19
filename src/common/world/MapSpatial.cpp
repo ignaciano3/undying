@@ -58,4 +58,25 @@ Vec3 find_clear_spawn(const MapDef& map, Vec3 desired, float half_w, float half_
     return desired;
 }
 
+MapDef repeat_map_horizontally(const MapDef& base_map, int repeats) {
+    if (repeats <= 1) {
+        return base_map;
+    }
+
+    MapDef out = base_map;
+    out.width = base_map.width * static_cast<float>(repeats);
+    out.obstacles.clear();
+    out.obstacles.reserve(base_map.obstacles.size() * static_cast<std::size_t>(repeats));
+
+    for (int tile = 0; tile < repeats; ++tile) {
+        const float tile_offset = static_cast<float>(tile) * base_map.width;
+        const bool mirror = (tile % 2 == 1);
+        for (ObstaclePlacement obs : base_map.obstacles) {
+            obs.x = tile_offset + (mirror ? (base_map.width - obs.x) : obs.x);
+            out.obstacles.push_back(std::move(obs));
+        }
+    }
+    return out;
+}
+
 } // namespace undying

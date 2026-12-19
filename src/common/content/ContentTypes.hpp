@@ -247,6 +247,7 @@ struct GameplayConfig {
     float shove_knockback = 260.0f;
     float friendly_fire_grenade_multiplier = 0.5f;
     float ammo_resupply_interval_sec = 60.0f; // Per living human player; scales linearly with squad size.
+    int survival_map_repeats = 3;
     std::array<DifficultyPreset, 4> difficulties{};
 };
 

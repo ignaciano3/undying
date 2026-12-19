@@ -17,4 +17,9 @@ bool collides_any_obstacle(const MapDef& map, const FootprintBox& box) noexcept;
 /// Finds an obstacle-free spawn position near `desired` within the walkable road band.
 Vec3 find_clear_spawn(const MapDef& map, Vec3 desired, float half_w, float half_d, float height) noexcept;
 
+/// Returns a copy of `base_map` tiled horizontally `repeats` times (clamped to >= 1).
+/// Odd tiles mirror obstacle X within the tile so repeated layouts feel less repetitive
+/// while preserving walkable gaps and obstacle density.
+MapDef repeat_map_horizontally(const MapDef& base_map, int repeats);
+
 } // namespace undying

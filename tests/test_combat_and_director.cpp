@@ -83,16 +83,22 @@ TEST_CASE("AIDirector unlocks Specials progressively and spawns start on the lef
     const MapDef* map = registry.find_map("war_street_arena");
     REQUIRE(map != nullptr);
 
-    SECTION("Players spawn near left edge with zero enemies behind them and common zombies first") {
+    SECTION("Survival repeats the arena, centers squad spawn, keeps enemies ahead, and starts with commons") {
         MatchRoom room(2010, GameMode::Survival, *map, 55, registry);
         std::string err;
         REQUIRE(room.add_player(1, "Lead", "idf", err));
         REQUIRE(room.start_match(err));
 
+        const int repeats = registry.gameplay_config().survival_map_repeats;
+        REQUIRE(repeats >= 1);
+        REQUIRE(room.map().width == Catch::Approx(map->width * static_cast<float>(repeats)));
+
         const auto snap = room.build_snapshot_for(1);
         const auto* p1 = find_player(snap, 1);
         REQUIRE(p1 != nullptr);
-        REQUIRE(p1->pos.x < 450.0f);
+        REQUIRE(p1->pos.x > 2000.0f);
+        REQUIRE(room.map().width - p1->pos.x > 2000.0f);
+        REQUIRE(p1->pos.x == Catch::Approx(room.map().width * 0.5f).margin(150.0f));
 
         int enemy_count = 0;
         for (const auto& e : snap.entities) {
@@ -105,6 +111,45 @@ TEST_CASE("AIDirector unlocks Specials progressively and spawns start on the lef
             }
         }
         REQUIRE(enemy_count > 0);
+    }
+
+    SECTION("ClearTheZone keeps base map width and spawns near left edge") {
+        MatchRoom room(2011, GameMode::ClearTheZone, *map, 55, registry);
+        std::string err;
+        REQUIRE(room.add_player(1, "Lead", "idf", err));
+        REQUIRE(room.start_match(err));
+
+        REQUIRE(room.map().width == Catch::Approx(map->width));
+        const auto snap = room.build_snapshot_for(1);
+        const auto* p1 = find_player(snap, 1);
+        REQUIRE(p1 != nullptr);
+        REQUIRE(p1->pos.x < 450.0f);
+    }
+
+    SECTION("Director horde spawns flip side instead of trapping players near either border") {
+        auto check_border_spawns = [&](std::uint32_t match_id, float player_x) {
+            MatchRoom room(match_id, GameMode::Survival, *map, 77, registry);
+            std::string err;
+            REQUIRE(room.add_player(1, "Lead", "idf", err));
+            REQUIRE(room.start_match(err));
+            room.clear_enemies_for_test();
+            room.set_player_position_for_test(1, {player_x, 910.0f, 0.0f}, true);
+            REQUIRE(room.apply_cheat(1, {CheatAction::TriggerExtraction, "", 0}, err));
+
+            const auto snap = room.build_snapshot_for(1);
+            int enemy_count = 0;
+            for (const auto& e : snap.entities) {
+                if (e.kind == NetEntityKind::Enemy && e.alive) {
+                    ++enemy_count;
+                    REQUIRE(std::abs(e.pos.x - player_x) >= 550.0f);
+                }
+            }
+            REQUIRE(enemy_count > 0);
+        };
+
+        const float expanded_w = map->width * static_cast<float>(registry.gameplay_config().survival_map_repeats);
+        check_border_spawns(2012, 120.0f);
+        check_border_spawns(2013, expanded_w - 120.0f);
     }
 
     SECTION("AIDirector spawns only common zombies early, then unlocks specials over time") {

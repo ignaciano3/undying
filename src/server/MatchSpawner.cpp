@@ -14,7 +14,8 @@ struct InitialPickup {
 };
 
 void plan_initial_enemies(net::GameMode mode, const MapDef& map, std::uint32_t seed, const DifficultyPreset& preset,
-                          const ThreatDef& threat, int players, const std::vector<const EnemyDef*>& normals,
+                          const ThreatDef& threat, int players, float squad_start_x,
+                          const std::vector<const EnemyDef*>& normals,
                           const std::vector<const EnemyDef*>& uncommons, const std::vector<const EnemyDef*>& rares,
                           std::vector<InitialEnemySpawn>& out) {
     const float first_enemy_x = 1050.0f;
@@ -22,10 +23,12 @@ void plan_initial_enemies(net::GameMode mode, const MapDef& map, std::uint32_t s
     const float count_scale = preset.spawn_count_mult * threat.spawn_mult;
 
     if (mode == net::GameMode::Survival) {
+        const float survival_first_x = std::min(squad_start_x + 850.0f, std::max(64.0f, map.width - 220.0f));
+        const float survival_max_x = std::max(64.0f, map.width - 120.0f);
         const std::size_t initial_normals =
             static_cast<std::size_t>(std::max(1L, std::lround((5 + 2 * players) * count_scale)));
         for (std::size_t i = 0; i < initial_normals; ++i) {
-            const float x = first_enemy_x + static_cast<float>(i) * 260.0f;
+            const float x = std::min(survival_first_x + static_cast<float>(i) * 260.0f, survival_max_x);
             const float y = enemy_spawn_y(map, static_cast<float>(((i + seed) * 37) % 100) / 100.0f);
             out.push_back({normals[i % normals.size()]->id, Vec3{x, y, 0.0f}});
         }
@@ -102,16 +105,20 @@ void plan_initial_enemies(net::GameMode mode, const MapDef& map, std::uint32_t s
     }
 }
 
-std::vector<InitialPickup> plan_initial_pickups(net::GameMode mode, const MapDef& map,
+std::vector<InitialPickup> plan_initial_pickups(net::GameMode mode, const MapDef& map, float squad_start_x,
                                                 const std::vector<Vec3>& campaign_loot_anchors) {
     const float road_mid = (map.road_y_min + map.road_y_max) * 0.5f;
     std::vector<InitialPickup> out;
 
     if (mode == net::GameMode::Survival) {
         // Starter arena supplies down the street (delayed so match starts empty of free pickups)
-        out.push_back({net::NetPickupKind::AmmoCrate, 920.0f, road_mid - 25.0f});
-        out.push_back({net::NetPickupKind::Medkit, 1650.0f, road_mid + 25.0f});
-        out.push_back({net::NetPickupKind::GrenadePack, 2350.0f, road_mid});
+        const float max_x = std::max(180.0f, map.width - 180.0f);
+        out.push_back({net::NetPickupKind::AmmoCrate, std::clamp(squad_start_x + 720.0f, 180.0f, max_x),
+                       road_mid - 25.0f});
+        out.push_back({net::NetPickupKind::Medkit, std::clamp(squad_start_x + 1450.0f, 180.0f, max_x),
+                       road_mid + 25.0f});
+        out.push_back(
+            {net::NetPickupKind::GrenadePack, std::clamp(squad_start_x + 2150.0f, 180.0f, max_x), road_mid});
     } else if (mode == net::GameMode::Campaign) {
         // Safe Room starting supplies + deterministic chunk loot anchors
         out.push_back({net::NetPickupKind::Medkit, 460.0f, road_mid - 20.0f});
@@ -212,7 +219,8 @@ InitialSpawnPlan build_initial_spawn_plan(net::GameMode mode, const MapDef& map,
                                           const ContentRegistry& registry, const DifficultyPreset& preset,
                                           const ThreatDef& threat, int player_count,
                                           const std::vector<Vec3>& campaign_loot_anchors,
-                                          float initial_pickup_delay_sec, float pickup_stagger_sec) {
+                                          float initial_pickup_delay_sec, float pickup_stagger_sec,
+                                          float squad_start_x) {
     InitialSpawnPlan plan;
 
     // Partition enemies by category (normal / uncommon / rare), sorting special tiers by cost then id
@@ -251,9 +259,11 @@ InitialSpawnPlan build_initial_spawn_plan(net::GameMode mode, const MapDef& map,
     }
 
     const int players = std::max(1, player_count);
-    plan_initial_enemies(mode, map, seed, preset, threat, players, normals, uncommons, rares, plan.enemies);
+    plan_initial_enemies(mode, map, seed, preset, threat, players, squad_start_x, normals, uncommons, rares,
+                         plan.enemies);
 
-    std::vector<InitialPickup> initial_pickups = plan_initial_pickups(mode, map, campaign_loot_anchors);
+    std::vector<InitialPickup> initial_pickups =
+        plan_initial_pickups(mode, map, squad_start_x, campaign_loot_anchors);
     thin_and_guarantee_pickups(mode, preset, threat, initial_pickups);
 
     plan.pending_pickups.reserve(initial_pickups.size());
