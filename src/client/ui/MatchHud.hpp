@@ -41,7 +41,7 @@ public:
     void render(const ContentRegistry& registry, TextureCache& textures, Renderer25D& renderer, AudioManager& audio,
                 NetworkClient& net, Camera25D& camera, std::uint32_t match_id, net::GameMode active_mode,
                 const std::vector<HudSoldierView>& soldiers, bool charging_throw, float throw_charge_sec,
-                MatchHudState& state, bool& wants_leave_match);
+                MatchHudState& state, bool& wants_leave_match, float defeat_cinematic_elapsed = -1.0f);
 
 private:
     const TextureEntry* get_icon(TextureCache& textures, const std::string& relative_path);

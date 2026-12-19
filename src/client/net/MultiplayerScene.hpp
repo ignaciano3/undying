@@ -2,6 +2,7 @@
 
 #include "audio/AudioManager.hpp"
 #include "content/ContentRegistry.hpp"
+#include "net/DefeatCinematic.hpp"
 #include "net/NetworkClient.hpp"
 #include "render/Renderer25D.hpp"
 #include "render/SceneVisuals.hpp"
@@ -37,6 +38,7 @@ private:
         Vec3 visual_pos{};
         AnimationPlayer anim;
         net::NetAnimState last_anim = net::NetAnimState::Idle;
+        CinematicAnimKind last_cinematic_anim = CinematicAnimKind::Idle;
         float base_scale = 2.0f;
         float half_w = 20.0f;
         float half_d = 12.0f;
@@ -53,6 +55,8 @@ private:
 
     void ingest_snapshot(const net::WorldSnapshotMsg& snap);
     void ingest_combat_events();
+    void start_defeat_cinematic(const net::WorldSnapshotMsg& snap);
+    void settle_victory_scene();
 
     const ContentRegistry& registry_;
     TextureCache& textures_;
@@ -85,6 +89,8 @@ private:
     std::vector<net::NetHazardZone> hazards_;
     std::vector<net::NetPickupState> pickups_;
     SceneVfx vfx_;
+    DefeatCinematic defeat_cinematic_;
+    bool match_over_settled_ = false;
 };
 
 } // namespace undying::client
