@@ -100,4 +100,4 @@ To enable automatic uploads to itch.io on every `v*` tag (and optional manual ru
    - Add **Secret** `BUTLER_API_KEY` with your itch.io API key.
    - Add **Variable** `ITCH_TARGET` with `<username>/<project>`.
 
-The `publish-itch` job extracts each platform archive and pushes the inner folder (so `.itch.toml` sits at the package root) to channels `:linux`, `:windows`, and `:osx`. Until both `BUTLER_API_KEY` and `ITCH_TARGET` are set, the job skips cleanly without failing GitHub Releases.
+Each platform build (`:linux`, `:windows`, `:osx`) installs its runtime files (with `.itch.toml` at the package root) and pushes directly to itch.io via `butler` as soon as its tests and packaging finish — ahead of the aggregated GitHub Release, so one OS failing does not hold back the others. Until both `BUTLER_API_KEY` and `ITCH_TARGET` are set, the upload step skips cleanly without failing builds or GitHub Releases.

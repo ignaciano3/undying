@@ -22,7 +22,7 @@ permissions:
 
 jobs:
   build:
-    name: Build (${{ matrix.os_label }})
+    name: Build & itch.io (${{ matrix.os_label }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
@@ -33,24 +33,52 @@ jobs:
             runner: ubuntu-24.04
             generator: TGZ
             ext: tar.gz
-            cmake_extra: "-G Ninja"
+            itch_channel: linux
+            butler_arch: linux-amd64
+            cmake_extra: "-G Ninja -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
           - os_label: windows-x86_64
             runner: windows-latest
             generator: ZIP
             ext: zip
-            cmake_extra: ""
+            itch_channel: windows
+            butler_arch: windows-amd64
+            cmake_extra: "-DCMAKE_C_FLAGS=/MP -DCMAKE_CXX_FLAGS=/MP"
           - os_label: macos-arm64
             runner: macos-latest
             generator: ZIP
             ext: zip
-            cmake_extra: "-G Ninja"
+            itch_channel: osx
+            butler_arch: darwin-arm64
+            cmake_extra: "-G Ninja -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache"
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
-          submodules: recursive
+          submodules: false
           fetch-depth: 1
+
+      - name: Fetch required submodules
+        shell: bash
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            echo "Submodule fetch attempt ${attempt}/3..."
+            if [ "${attempt}" -lt 3 ]; then
+              if git submodule update --init --depth 1 --jobs 4 \
+                && git -C vendor/SDL_ttf submodule update --init --depth 1 external/freetype; then
+                exit 0
+              fi
+            else
+              if git submodule update --init --jobs 2 \
+                && git -C vendor/SDL_ttf submodule update --init external/freetype; then
+                exit 0
+              fi
+            fi
+            echo "Attempt ${attempt} failed, retrying in 10s..."
+            sleep 10
+          done
+          exit 1
 
       - name: Install Linux SDL3 build dependencies
         if: runner.os == 'Linux'
@@ -68,6 +96,13 @@ jobs:
       - name: Ensure Ninja is installed on macOS
         if: runner.os == 'macOS'
         run: command -v ninja >/dev/null 2>&1 || brew install ninja
+
+      - name: Setup ccache
+        if: runner.os != 'Windows'
+        uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: ccache-${{ matrix.os_label }}
+          max-size: 500M
 
       - name: Determine version label
         shell: bash
@@ -101,8 +136,47 @@ jobs:
         shell: bash
         run: cpack --config build/CPackConfig.cmake -C Release -G "${{ matrix.generator }}" -B dist
 
+      - name: Publish to itch.io
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_itch == true)
+        shell: bash
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+          ITCH_TARGET: ${{ vars.ITCH_TARGET }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${BUTLER_API_KEY}" || -z "${ITCH_TARGET}" ]]; then
+            echo "::notice::Skipping itch.io upload for ${{ matrix.itch_channel }} (set BUTLER_API_KEY secret and ITCH_TARGET variable to enable)."
+            exit 0
+          fi
+
+          rm -rf itch-stage butler-bin
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
+            cmake --install build --config Release --component runtime --prefix itch-stage
+          else
+            cmake --install build --config Release --component runtime --strip --prefix itch-stage
+            chmod +x itch-stage/undying_client itch-stage/undying_server
+          fi
+
+          mkdir -p butler-bin
+          curl -fsSL -o butler-bin/butler.zip "https://broth.itch.zone/butler/${{ matrix.butler_arch }}/LATEST/archive/default"
+          (cd butler-bin && cmake -E tar xf butler.zip)
+          if [[ "${RUNNER_OS}" == "Windows" ]]; then
+            BUTLER="./butler-bin/butler.exe"
+          else
+            BUTLER="./butler-bin/butler"
+            chmod +x "${BUTLER}"
+          fi
+
+          if [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
+            USER_VERSION="${GITHUB_REF_NAME#v}"
+          else
+            USER_VERSION="${{ inputs.version }}"
+          fi
+
+          "${BUTLER}" push itch-stage "${ITCH_TARGET}:${{ matrix.itch_channel }}" --userversion "${USER_VERSION}"
+
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: undying-${{ matrix.os_label }}
           path: dist/undying-*.${{ matrix.ext }}
@@ -115,7 +189,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -126,72 +200,8 @@ jobs:
           sha256sum * > SHA256SUMS.txt
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
-
-  publish-itch:
-    name: Publish to itch.io
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_itch == true)
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check itch.io credentials
-        id: check
-        env:
-          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
-          ITCH_TARGET: ${{ vars.ITCH_TARGET }}
-        run: |
-          if [[ -z "${BUTLER_API_KEY}" || -z "${ITCH_TARGET}" ]]; then
-            echo "::notice::Skipping itch.io upload (set BUTLER_API_KEY secret and ITCH_TARGET variable to enable)."
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Download build artifacts
-        if: steps.check.outputs.enabled == 'true'
-        uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: Install butler
-        if: steps.check.outputs.enabled == 'true'
-        run: |
-          curl -fsSL -o butler.zip "https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default"
-          unzip -q butler.zip -d "$HOME/butler"
-          chmod +x "$HOME/butler/butler"
-          echo "$HOME/butler" >> "$GITHUB_PATH"
-          "$HOME/butler/butler" -V
-
-      - name: Stage extracted packages
-        if: steps.check.outputs.enabled == 'true'
-        run: |
-          mkdir -p stage/linux stage/windows stage/macos
-          tar -xzf dist/undying-*-linux-x86_64.tar.gz -C stage/linux
-          unzip -q dist/undying-*-windows-x86_64.zip -d stage/windows
-          unzip -q dist/undying-*-macos-arm64.zip -d stage/macos
-          chmod +x stage/linux/undying-*/undying_client stage/linux/undying-*/undying_server
-          chmod +x stage/macos/undying-*/undying_client stage/macos/undying-*/undying_server
-
-      - name: Push channels to itch.io
-        if: steps.check.outputs.enabled == 'true'
-        env:
-          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
-          ITCH_TARGET: ${{ vars.ITCH_TARGET }}
-        run: |
-          if [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
-            USER_VERSION="${GITHUB_REF_NAME#v}"
-          else
-            USER_VERSION="${{ inputs.version }}"
-          fi
-          LINUX_DIR="$(find stage/linux -mindepth 1 -maxdepth 1 -type d | head -n 1)"
-          WINDOWS_DIR="$(find stage/windows -mindepth 1 -maxdepth 1 -type d | head -n 1)"
-          MACOS_DIR="$(find stage/macos -mindepth 1 -maxdepth 1 -type d | head -n 1)"
-          butler push "$LINUX_DIR" "${ITCH_TARGET}:linux" --userversion "$USER_VERSION"
-          butler push "$WINDOWS_DIR" "${ITCH_TARGET}:windows" --userversion "$USER_VERSION"
-          butler push "$MACOS_DIR" "${ITCH_TARGET}:osx" --userversion "$USER_VERSION"
-          butler status "${ITCH_TARGET}"
