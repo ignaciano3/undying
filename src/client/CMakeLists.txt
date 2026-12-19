@@ -3,6 +3,7 @@ add_executable(undying_client
     audio/AudioManager.cpp
     net/DefeatCinematic.cpp
     net/ExtractionCinematic.cpp
+    net/ZoneClearCinematic.cpp
     net/NetworkClient.cpp
     net/MultiplayerScene.cpp
     render/TextureCache.cpp

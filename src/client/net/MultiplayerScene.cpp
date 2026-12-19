@@ -1,5 +1,6 @@
 #include "net/MultiplayerScene.hpp"
 #include "world/CampaignGenerator.hpp"
+#include "world/MapSpatial.hpp"
 
 #include <imgui.h>
 
@@ -78,6 +79,24 @@ void apply_extraction_enemy_anim(AnimationPlayer& player, ExtractionEnemyAnim an
     }
 }
 
+void apply_zone_clear_soldier_anim(AnimationPlayer& player, ZoneClearSoldierAnim anim_kind, float fps,
+                                   bool force_restart) {
+    switch (anim_kind) {
+        case ZoneClearSoldierAnim::Idle:
+            player.play("Idle", true, fps, force_restart);
+            break;
+        case ZoneClearSoldierAnim::Walk:
+            player.play("Walk", true, fps, force_restart);
+            break;
+        case ZoneClearSoldierAnim::Run:
+            player.play("Run", true, fps, force_restart);
+            break;
+        case ZoneClearSoldierAnim::Reload:
+            player.play("Recharge", false, fps, force_restart);
+            break;
+    }
+}
+
 } // namespace
 
 MultiplayerScene::MultiplayerScene(const ContentRegistry& registry, TextureCache& textures, Renderer25D& renderer,
@@ -100,6 +119,7 @@ void MultiplayerScene::enter_match(const net::LobbyStateMsg& lobby) {
     obstacles_.clear();
     defeat_cinematic_.reset();
     extraction_cinematic_.reset();
+    zone_clear_cinematic_.reset();
     next_smoke_id_ = 0xF0000000u;
     match_over_settled_ = false;
     camera_initialized_ = false;
@@ -114,6 +134,8 @@ void MultiplayerScene::enter_match(const net::LobbyStateMsg& lobby) {
         if (lobby.mode == net::GameMode::Campaign) {
             active_map_ =
                 CampaignGenerator::generate(registry_, *base_map, lobby.seed, kDefaultCampaignMiddleChunks).stitched_map;
+        } else if (lobby.mode == net::GameMode::Survival) {
+            active_map_ = repeat_map_horizontally(*base_map, registry_.gameplay_config().survival_map_repeats);
         } else {
             active_map_ = *base_map;
         }
@@ -178,7 +200,8 @@ void MultiplayerScene::handle_event(const SDL_Event& event) {
 }
 
 void MultiplayerScene::ingest_snapshot(const net::WorldSnapshotMsg& snap) {
-    if (defeat_cinematic_.active() || extraction_cinematic_.active() || match_over_settled_) {
+    if (defeat_cinematic_.active() || extraction_cinematic_.active() || zone_clear_cinematic_.active() ||
+        match_over_settled_) {
         return;
     }
 
@@ -266,6 +289,8 @@ void MultiplayerScene::ingest_snapshot(const net::WorldSnapshotMsg& snap) {
             start_defeat_cinematic(snap);
         } else if (active_mode_ == net::GameMode::Campaign) {
             start_extraction_cinematic(snap);
+        } else if (active_mode_ == net::GameMode::ClearTheZone) {
+            start_zone_clear_cinematic(snap);
         } else {
             settle_victory_scene();
         }
@@ -408,6 +433,67 @@ void MultiplayerScene::apply_extraction_events() {
                 vfx_.add_glow({ev.pos, ev.radius, SDL_Color{255, 175, 65, 255}, 0.34f, 0.34f});
                 camera_.add_trauma(0.28f, 0.55f);
                 audio_.play_sfx("explosion", 0.90f);
+                break;
+        }
+    }
+}
+
+void MultiplayerScene::start_zone_clear_cinematic(const net::WorldSnapshotMsg& snap) {
+    std::vector<ZoneClearSoldierInput> living_soldiers;
+
+    for (auto& [id, ve] : entities_) {
+        if (ve.state.kind != net::NetEntityKind::Soldier || !ve.state.alive) {
+            continue;
+        }
+        const bool was_downed = ve.state.downed || ve.state.pinned;
+        ve.state.alive = true;
+        ve.state.downed = false;
+        ve.state.pinned = false;
+        ve.state.hit_flash = 0.0f;
+        ve.visual_pos.z = 0.0f;
+        ve.state.pos = ve.visual_pos;
+        ve.cinematic_hidden = false;
+
+        const auto* sdef = registry_.find_soldier_by_id(ve.state.content_id);
+        const float walk_spd = sdef ? sdef->walk_speed : 190.0f;
+        const float sprint_spd = sdef ? sdef->sprint_speed : 310.0f;
+        living_soldiers.push_back({id, ve.visual_pos, ve.half_w, ve.half_d, ve.height, walk_spd, sprint_spd,
+                                   ve.state.facing_right, was_downed,
+                                   ve.state.owner_player_id == net_.player_id()});
+    }
+
+    projectiles_.clear();
+    zone_clear_cinematic_.begin(active_map_, match_id_ ^ snap.server_tick, living_soldiers);
+
+    for (auto& [id, ve] : entities_) {
+        if (ve.state.kind != net::NetEntityKind::Soldier || !ve.state.alive) {
+            continue;
+        }
+        const ZoneClearSoldierState* cs = zone_clear_cinematic_.find_soldier(id);
+        if (!cs) continue;
+        ve.visual_pos = cs->pos;
+        ve.state.pos = cs->pos;
+        ve.state.facing_right = cs->facing_right;
+        ve.last_zone_clear_anim = cs->anim;
+        apply_zone_clear_soldier_anim(ve.anim, cs->anim, cs->anim_fps, true);
+    }
+
+    apply_zone_clear_events();
+}
+
+void MultiplayerScene::apply_zone_clear_events() {
+    for (const auto& ev : zone_clear_cinematic_.drain_events()) {
+        switch (ev.kind) {
+            case ZoneClearEventKind::ZoneClearedFlare:
+                vfx_.add_glow({ev.pos, ev.radius, SDL_Color{255, 225, 125, 215}, 0.75f, 0.75f});
+                audio_.play_sfx("revive_heal", 0.80f);
+                break;
+            case ZoneClearEventKind::SoldierRevived:
+                vfx_.add_glow({ev.pos, ev.radius, SDL_Color{90, 255, 160, 225}, 0.35f, 0.35f});
+                audio_.play_sfx("revive_heal", 0.85f);
+                break;
+            case ZoneClearEventKind::ReloadClick:
+                audio_.play_sfx("reload", 0.72f);
                 break;
         }
     }
@@ -726,6 +812,54 @@ void MultiplayerScene::update(float dt) {
         return;
     }
 
+    if (zone_clear_cinematic_.active()) {
+        zone_clear_cinematic_.update(clamped_dt);
+        apply_zone_clear_events();
+
+        for (auto it = hazards_.begin(); it != hazards_.end();) {
+            it->remaining_sec -= clamped_dt;
+            it = (it->remaining_sec <= 0.0f) ? hazards_.erase(it) : std::next(it);
+        }
+
+        for (auto& [id, ve] : entities_) {
+            const auto* set = anims_.get(ve.sprite_dir);
+            if (ve.state.kind == net::NetEntityKind::Soldier && ve.state.alive) {
+                if (const ZoneClearSoldierState* cs = zone_clear_cinematic_.find_soldier(id)) {
+                    ve.visual_pos = cs->pos;
+                    ve.state.pos = cs->pos;
+                    ve.state.facing_right = cs->facing_right;
+                    if (cs->anim != ve.last_zone_clear_anim) {
+                        apply_zone_clear_soldier_anim(ve.anim, cs->anim, cs->anim_fps, true);
+                        ve.last_zone_clear_anim = cs->anim;
+                    }
+                }
+            }
+            if (set) {
+                ve.anim.update(clamped_dt, *set);
+            }
+        }
+
+        const Vec3 cam_target = zone_clear_cinematic_.camera_target();
+        if (!camera_initialized_ && has_active_map_) {
+            camera_.x = std::clamp(cam_target.x - kVirtualWidth * 0.5f, 0.0f,
+                                   std::max(0.0f, active_map_.width - kVirtualWidth));
+            camera_.y = camera_.desired_y_for(cam_target.y);
+            camera_initialized_ = true;
+        } else {
+            camera_.follow(cam_target.x, cam_target.y, clamped_dt * 0.55f);
+        }
+        if (!hud_state_.manual_mood_override) {
+            const float cur_pale = renderer_.mood_pale_blend();
+            renderer_.set_mood_pale_blend(cur_pale + (0.0f - cur_pale) * std::min(1.0f, clamped_dt * 0.85f));
+        }
+        if (audio_.active_playlist() != calm_playlist) {
+            audio_.play_playlist(calm_playlist);
+        }
+        camera_.update_shake(clamped_dt);
+        vfx_.update(clamped_dt);
+        return;
+    }
+
     // Subtle automatic Bright <-> Pale atmosphere shift & dynamic combat music playlist driven by AI Director
     if (const auto& snap = net_.latest_snapshot()) {
         if (!hud_state_.manual_mood_override) {
@@ -832,8 +966,8 @@ void MultiplayerScene::render() {
 
     for (const auto& [_, ve] : entities_) {
         if (ve.cinematic_hidden) continue;
-        if (!defeat_cinematic_.active() && !extraction_cinematic_.active() && !match_over_settled_ &&
-            ve.state.kind == net::NetEntityKind::Soldier && ve.state.alive) {
+        if (!defeat_cinematic_.active() && !extraction_cinematic_.active() && !zone_clear_cinematic_.active() &&
+            !match_over_settled_ && ve.state.kind == net::NetEntityKind::Soldier && ve.state.alive) {
             if (ve.state.downed) {
                 const float bleed_frac = std::clamp(
                     ve.state.bleedout_timer / std::max(0.1f, registry_.gameplay_config().downed_bleedout_sec),
@@ -922,7 +1056,9 @@ void MultiplayerScene::render_imgui(bool& wants_leave_match) {
     const float endgame_cinematic_elapsed =
         defeat_cinematic_.active()
             ? defeat_cinematic_.elapsed_sec()
-            : (extraction_cinematic_.active() ? extraction_cinematic_.elapsed_sec() : -1.0f);
+            : (extraction_cinematic_.active()
+                   ? extraction_cinematic_.elapsed_sec()
+                   : (zone_clear_cinematic_.active() ? zone_clear_cinematic_.elapsed_sec() : -1.0f));
     hud_.render(registry_, textures_, renderer_, audio_, net_, camera_, match_id_, active_mode_, soldiers,
                 charging_throw_, throw_charge_sec_, hud_state_, wants_leave_match, endgame_cinematic_elapsed);
 }

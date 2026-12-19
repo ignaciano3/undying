@@ -9,8 +9,10 @@ add_executable(undying_tests
     test_ai_decoupling.cpp
     test_defeat_cinematic.cpp
     test_extraction_cinematic.cpp
+    test_zone_clear_cinematic.cpp
     ../src/client/net/DefeatCinematic.cpp
     ../src/client/net/ExtractionCinematic.cpp
+    ../src/client/net/ZoneClearCinematic.cpp
     ../src/client/render/Camera25D.cpp
 )
 

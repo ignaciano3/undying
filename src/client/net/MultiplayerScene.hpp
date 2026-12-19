@@ -4,6 +4,7 @@
 #include "content/ContentRegistry.hpp"
 #include "net/DefeatCinematic.hpp"
 #include "net/ExtractionCinematic.hpp"
+#include "net/ZoneClearCinematic.hpp"
 #include "net/NetworkClient.hpp"
 #include "render/Renderer25D.hpp"
 #include "render/SceneVisuals.hpp"
@@ -42,6 +43,7 @@ private:
         CinematicAnimKind last_cinematic_anim = CinematicAnimKind::Idle;
         ExtractionSoldierAnim last_extract_soldier_anim = ExtractionSoldierAnim::Idle;
         ExtractionEnemyAnim last_extract_enemy_anim = ExtractionEnemyAnim::Idle;
+        ZoneClearSoldierAnim last_zone_clear_anim = ZoneClearSoldierAnim::Idle;
         bool cinematic_hidden = false;
         float base_scale = 2.0f;
         float half_w = 20.0f;
@@ -62,6 +64,8 @@ private:
     void start_defeat_cinematic(const net::WorldSnapshotMsg& snap);
     void start_extraction_cinematic(const net::WorldSnapshotMsg& snap);
     void apply_extraction_events();
+    void start_zone_clear_cinematic(const net::WorldSnapshotMsg& snap);
+    void apply_zone_clear_events();
     void settle_victory_scene();
 
     const ContentRegistry& registry_;
@@ -97,6 +101,7 @@ private:
     SceneVfx vfx_;
     DefeatCinematic defeat_cinematic_;
     ExtractionCinematic extraction_cinematic_;
+    ZoneClearCinematic zone_clear_cinematic_;
     std::uint32_t next_smoke_id_ = 0xF0000000u;
     bool match_over_settled_ = false;
 };
