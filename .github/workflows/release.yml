@@ -11,6 +11,11 @@ on:
         required: false
         default: "dev"
         type: string
+      publish_itch:
+        description: "Also push build to itch.io (requires BUTLER_API_KEY secret and ITCH_TARGET variable)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -126,3 +131,67 @@ jobs:
           files: dist/*
           generate_release_notes: true
           prerelease: ${{ contains(github.ref_name, '-') }}
+
+  publish-itch:
+    name: Publish to itch.io
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_itch == true)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check itch.io credentials
+        id: check
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+          ITCH_TARGET: ${{ vars.ITCH_TARGET }}
+        run: |
+          if [[ -z "${BUTLER_API_KEY}" || -z "${ITCH_TARGET}" ]]; then
+            echo "::notice::Skipping itch.io upload (set BUTLER_API_KEY secret and ITCH_TARGET variable to enable)."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download build artifacts
+        if: steps.check.outputs.enabled == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Install butler
+        if: steps.check.outputs.enabled == 'true'
+        run: |
+          curl -fsSL -o butler.zip "https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default"
+          unzip -q butler.zip -d "$HOME/butler"
+          chmod +x "$HOME/butler/butler"
+          echo "$HOME/butler" >> "$GITHUB_PATH"
+          "$HOME/butler/butler" -V
+
+      - name: Stage extracted packages
+        if: steps.check.outputs.enabled == 'true'
+        run: |
+          mkdir -p stage/linux stage/windows stage/macos
+          tar -xzf dist/undying-*-linux-x86_64.tar.gz -C stage/linux
+          unzip -q dist/undying-*-windows-x86_64.zip -d stage/windows
+          unzip -q dist/undying-*-macos-arm64.zip -d stage/macos
+          chmod +x stage/linux/undying-*/undying_client stage/linux/undying-*/undying_server
+          chmod +x stage/macos/undying-*/undying_client stage/macos/undying-*/undying_server
+
+      - name: Push channels to itch.io
+        if: steps.check.outputs.enabled == 'true'
+        env:
+          BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+          ITCH_TARGET: ${{ vars.ITCH_TARGET }}
+        run: |
+          if [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
+            USER_VERSION="${GITHUB_REF_NAME#v}"
+          else
+            USER_VERSION="${{ inputs.version }}"
+          fi
+          LINUX_DIR="$(find stage/linux -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          WINDOWS_DIR="$(find stage/windows -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          MACOS_DIR="$(find stage/macos -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          butler push "$LINUX_DIR" "${ITCH_TARGET}:linux" --userversion "$USER_VERSION"
+          butler push "$WINDOWS_DIR" "${ITCH_TARGET}:windows" --userversion "$USER_VERSION"
+          butler push "$MACOS_DIR" "${ITCH_TARGET}:osx" --userversion "$USER_VERSION"
+          butler status "${ITCH_TARGET}"

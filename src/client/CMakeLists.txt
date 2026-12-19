@@ -25,6 +25,7 @@ target_include_directories(undying_client PRIVATE
 target_link_libraries(undying_client
     PRIVATE
         Undying::Common
+        Undying::ServerLib
         ENet::ENet
         SDL3::SDL3
         SDL3_mixer::SDL3_mixer

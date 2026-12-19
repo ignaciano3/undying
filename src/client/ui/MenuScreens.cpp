@@ -34,6 +34,10 @@ void draw_main_menu_ui(MenuContext& ctx) {
     ImGui::InputInt("Server Port", &ctx.state.server_port);
     ctx.state.server_port = std::clamp(ctx.state.server_port, 1, 65535);
 
+    if (!ctx.state.local_host_error.empty()) {
+        ImGui::Spacing();
+        ImGui::TextColored(ImVec4(1.0f, 0.38f, 0.38f, 1.0f), "%s", ctx.state.local_host_error.c_str());
+    }
     if (!ctx.net.last_error().empty()) {
         ImGui::Spacing();
         ImGui::TextColored(ImVec4(1.0f, 0.38f, 0.38f, 1.0f), "%s", ctx.net.last_error().c_str());
@@ -50,13 +54,19 @@ void draw_main_menu_ui(MenuContext& ctx) {
             ctx.net.disconnect();
         }
     } else {
-        ImGui::Dummy(ImVec2(0.0f, 18.0f));
-        if (ImGui::Button("Connect to Multiplayer Server", ImVec2(-1.0f, 40.0f))) {
+        ImGui::Dummy(ImVec2(0.0f, 12.0f));
+        if (ImGui::Button("Play Solo / Host Local Game", ImVec2(-1.0f, 42.0f))) {
+            ctx.host_local_requested = true;
+        }
+        ImGui::TextDisabled("Solo / Host runs a local server automatically (LAN friends can join your IP).");
+        ImGui::Spacing();
+        if (ImGui::Button("Connect to Multiplayer Server", ImVec2(-1.0f, 38.0f))) {
+            ctx.state.local_host_error.clear();
             ctx.net.connect(ctx.state.server_host_buf.data(), static_cast<std::uint16_t>(ctx.state.server_port),
                             ctx.registry.manifest_hash(), ctx.state.player_name_buf.data());
         }
         ImGui::Spacing();
-        if (ImGui::Button("Play Offline 2.5D Sandbox", ImVec2(-1.0f, 36.0f))) {
+        if (ImGui::Button("Play Offline 2.5D Sandbox", ImVec2(-1.0f, 34.0f))) {
             ctx.enter_sandbox_requested = true;
         }
     }
@@ -82,12 +92,20 @@ void draw_match_browser_ui(MenuContext& ctx) {
 
     ImGui::Text("Connected as %s (Player #%u)  |  Ping: %u ms", ctx.state.player_name_buf.data(),
                 ctx.net.player_id(), ctx.net.ping_ms());
-    ImGui::SameLine(ImGui::GetWindowWidth() - 120.0f);
-    if (ImGui::Button("Disconnect", ImVec2(104.0f, 0.0f))) {
+    const float btn_w = ctx.state.hosting_local_server ? 140.0f : 104.0f;
+    ImGui::SameLine(ImGui::GetWindowWidth() - btn_w - 16.0f);
+    if (ImGui::Button(ctx.state.hosting_local_server ? "Stop Local Server" : "Disconnect", ImVec2(btn_w, 0.0f))) {
         ctx.net.disconnect();
         ctx.screen = AppScreen::MainMenu;
         ImGui::End();
         return;
+    }
+
+    if (ctx.state.hosting_local_server) {
+        ImGui::TextColored(ImVec4(0.45f, 0.92f, 0.55f, 1.0f),
+                           "Hosting local server on UDP port %u (LAN teammates can join via your IP:%u)",
+                           static_cast<unsigned>(ctx.state.local_server_port),
+                           static_cast<unsigned>(ctx.state.local_server_port));
     }
 
     if (!ctx.net.last_error().empty()) {
@@ -300,6 +318,10 @@ void draw_lobby_room_ui(MenuContext& ctx) {
 
     ImGui::TextColored(ImVec4(0.45f, 0.92f, 0.55f, 1.0f), "Match ID: #%u   (Share this ID with teammates!)",
                        lobby.match_id);
+    if (ctx.state.hosting_local_server) {
+        ImGui::TextDisabled("Hosting locally on UDP port %u — add AI Soldiers below or let LAN friends join your IP.",
+                            static_cast<unsigned>(ctx.state.local_server_port));
+    }
     ImGui::Text("Mode: %s  |  Map: %s  |  Difficulty: %s  |  Seed: %u",
                 std::string(net::game_mode_name(lobby.mode)).c_str(), lobby.map_id.c_str(),
                 std::string(net::difficulty_name(lobby.difficulty)).c_str(), lobby.seed);

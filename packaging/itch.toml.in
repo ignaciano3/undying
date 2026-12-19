@@ -1,0 +1,8 @@
+[[actions]]
+name = "play"
+path = "undying_client@CMAKE_EXECUTABLE_SUFFIX@"
+
+[[actions]]
+name = "Launch Dedicated Server"
+path = "undying_server@CMAKE_EXECUTABLE_SUFFIX@"
+console = true

@@ -1,10 +1,10 @@
 # `src/client/` — SDL3 Game Client (`undying_client`)
 
-Hardware-accelerated 2.5D SDL3 client with Dear ImGui menus/HUD, ENet networking, and SDL3_mixer audio. Links `Undying::Common`, `ENet::ENet`, `SDL3`, `SDL3_mixer`, `SDL3_ttf`, and `ImGui::ImGui`.
+Hardware-accelerated 2.5D SDL3 client with Dear ImGui menus/HUD, ENet networking, and SDL3_mixer audio. Links `Undying::Common`, `Undying::ServerLib` (for embedded local hosting via **Play Solo / Host Local Game**), `ENet::ENet`, `SDL3`, `SDL3_mixer`, `SDL3_ttf`, and `ImGui::ImGui`.
 
 ## Modules
 
-- `main.cpp` — uses `SDL_MAIN_USE_CALLBACKS` (`SDL_AppInit`, `SDL_AppEvent`, `SDL_AppIterate`, `SDL_AppQuit`). Owns `ClientApp` and `AppScreen` state machine (`MainMenu`, `OfflineSandbox`, `MatchBrowser`, `LobbyRoom`, `InMatch`, `CreateMatch`). Reads `config/client.yaml` relative to `SDL_GetBasePath()`.
+- `main.cpp` — uses `SDL_MAIN_USE_CALLBACKS` (`SDL_AppInit`, `SDL_AppEvent`, `SDL_AppIterate`, `SDL_AppQuit`). Owns `ClientApp`, optional embedded `undying::server::GameServer`, and `AppScreen` state machine (`MainMenu`, `OfflineSandbox`, `MatchBrowser`, `LobbyRoom`, `InMatch`, `CreateMatch`). Reads `config/client.yaml` relative to `SDL_GetBasePath()` and stores writable user data (`imgui.ini`, local leaderboards) under `SDL_GetPrefPath("Undying", "Undying")`.
 - `net/NetworkClient.{hpp,cpp}` — non-blocking ENet client: handshake, match browser, lobby/bot/pause/cheat reliable requests, unreliable `ClientInputMsg`, latest `WorldSnapshotMsg`, `LeaderboardsMsg`, `MatchResultMsg`, and drained `CombatEventMsg` queue.
 - `net/MultiplayerScene.{hpp,cpp}` — interpolates snapshots into `VisualEntity`/`VisualProjectile`, triggers VFX/SFX from combat events, samples keyboard/throw-charge inputs, and drives endgame cinematics.
 - `net/{DefeatCinematic,ExtractionCinematic,ZoneClearCinematic}.{hpp,cpp}` — pure-logic endgame cinematic controllers (compiled directly into `undying_tests` with no SDL rendering dependency).

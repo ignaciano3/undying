@@ -57,7 +57,7 @@ endfunction()
 # Core libraries & executables
 add_subdirectory(src/common)
 
-if(UNDYING_BUILD_SERVER)
+if(UNDYING_BUILD_SERVER OR UNDYING_BUILD_CLIENT OR UNDYING_BUILD_TESTS)
     add_subdirectory(src/server)
 endif()
 
@@ -80,6 +80,15 @@ if(PROJECT_IS_TOP_LEVEL)
         COMPONENT runtime
     )
     install(FILES "${CMAKE_SOURCE_DIR}/README.md"
+        DESTINATION .
+        COMPONENT runtime
+    )
+    configure_file(
+        "${CMAKE_SOURCE_DIR}/packaging/itch.toml.in"
+        "${CMAKE_BINARY_DIR}/packaging/.itch.toml"
+        @ONLY
+    )
+    install(FILES "${CMAKE_BINARY_DIR}/packaging/.itch.toml"
         DESTINATION .
         COMPONENT runtime
     )

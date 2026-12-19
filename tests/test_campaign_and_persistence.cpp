@@ -1,6 +1,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "GameServer.hpp"
 #include "LeaderboardStore.hpp"
 #include "MatchRoom.hpp"
 #include "content/ContentRegistry.hpp"
@@ -221,4 +222,77 @@ TEST_CASE("LeaderboardStore separates modes, excludes non-Survival defeats, and 
     }
 
     std::filesystem::remove(tmp_file);
+}
+
+TEST_CASE("Embedded GameServer binds without reinitializing ENet and handles loopback handshake", "[server][embedded]") {
+    ContentRegistry registry;
+    REQUIRE_NOTHROW(registry.load_from_directory(UNDYING_TEST_CONFIG_DIR));
+
+    const auto tmp_dir = std::filesystem::temp_directory_path() / "undying_embedded_server_test";
+    std::filesystem::remove_all(tmp_dir);
+    std::filesystem::create_directories(tmp_dir);
+
+    REQUIRE(enet_initialize() == 0);
+    {
+        GameServer server(registry, tmp_dir);
+        std::uint16_t bound_port = 0;
+        for (std::uint16_t port = 17777; port < 17800; ++port) {
+            if (server.start(port, /*initialize_enet=*/false)) {
+                bound_port = server.bound_port();
+                break;
+            }
+        }
+        REQUIRE(bound_port != 0);
+
+        ENetHost* client = enet_host_create(nullptr, 1, 2, 0, 0);
+        REQUIRE(client != nullptr);
+
+        ENetAddress addr{};
+        REQUIRE(enet_address_set_host(&addr, "127.0.0.1") == 0);
+        addr.port = bound_port;
+
+        ENetPeer* peer = enet_host_connect(client, &addr, 2, 0);
+        REQUIRE(peer != nullptr);
+
+        bool connected = false;
+        bool handshake_accepted = false;
+        std::uint32_t assigned_player_id = 0;
+        for (int i = 0; i < 200 && !handshake_accepted; ++i) {
+            server.step(1.0f / 60.0f);
+            ENetEvent ev{};
+            while (enet_host_service(client, &ev, 2) > 0) {
+                if (ev.type == ENET_EVENT_TYPE_CONNECT) {
+                    connected = true;
+                    const auto hello = encode_hello_req({kProtocolVersion, registry.manifest_hash(), "EmbeddedTester"});
+                    ENetPacket* pkt = enet_packet_create(hello.data(), hello.size(), ENET_PACKET_FLAG_RELIABLE);
+                    REQUIRE(enet_peer_send(peer, kChannelReliable, pkt) == 0);
+                    enet_host_flush(client);
+                } else if (ev.type == ENET_EVENT_TYPE_RECEIVE) {
+                    if (auto type = peek_message_type(ev.packet->data, ev.packet->dataLength);
+                        type && *type == MsgType::HelloAck) {
+                        const auto ack = decode_hello_ack(ev.packet->data, ev.packet->dataLength);
+                        REQUIRE(ack.has_value());
+                        handshake_accepted = ack->accepted;
+                        assigned_player_id = ack->player_id;
+                    }
+                    enet_packet_destroy(ev.packet);
+                }
+            }
+        }
+
+        REQUIRE(connected);
+        REQUIRE(handshake_accepted);
+        REQUIRE(assigned_player_id >= 1);
+
+        enet_peer_disconnect_now(peer, 0);
+        enet_host_destroy(client);
+        server.stop();
+    }
+    // ENet should still be initialized because the embedded server did not own it.
+    ENetHost* probe = enet_host_create(nullptr, 1, 2, 0, 0);
+    REQUIRE(probe != nullptr);
+    enet_host_destroy(probe);
+    enet_deinitialize();
+
+    std::filesystem::remove_all(tmp_dir);
 }

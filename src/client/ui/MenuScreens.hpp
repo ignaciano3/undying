@@ -9,6 +9,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 
 namespace undying::client::ui {
 
@@ -34,6 +35,9 @@ struct MenuState {
     int join_match_id_input = 1001;
     bool lobby_ready = false;
     bool show_leaderboards = false;
+    bool hosting_local_server = false;
+    std::uint16_t local_server_port = 0;
+    std::string local_host_error;
 };
 
 struct MenuContext {
@@ -46,6 +50,7 @@ struct MenuContext {
     AppScreen& screen;
     MenuState& state;
     bool enter_sandbox_requested = false;
+    bool host_local_requested = false;
 };
 
 void draw_main_menu_ui(MenuContext& ctx);

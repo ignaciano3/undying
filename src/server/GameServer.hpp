@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -19,7 +20,7 @@ namespace undying::server {
 /// ENet-based authoritative multiplayer server hosting multiple concurrent MatchRooms.
 class GameServer {
 public:
-    explicit GameServer(const ContentRegistry& registry);
+    explicit GameServer(const ContentRegistry& registry, std::filesystem::path persistence_dir_override = {});
     ~GameServer();
 
     GameServer(const GameServer&) = delete;
@@ -27,7 +28,7 @@ public:
     GameServer(GameServer&&) = delete;
     GameServer& operator=(GameServer&&) = delete;
 
-    bool start(std::uint16_t port_override = 0);
+    bool start(std::uint16_t port_override = 0, bool initialize_enet = true);
     void stop();
 
     /// Pumps network events once and advances fixed-timestep simulations.

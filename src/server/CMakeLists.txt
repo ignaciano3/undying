@@ -23,19 +23,21 @@ target_link_libraries(undying_server_lib
         undying_warnings
 )
 
-add_executable(undying_server
-    main.cpp
-)
+if(UNDYING_BUILD_SERVER)
+    add_executable(undying_server
+        main.cpp
+    )
 
-target_link_libraries(undying_server
-    PRIVATE
-        Undying::ServerLib
-        undying_warnings
-)
+    target_link_libraries(undying_server
+        PRIVATE
+            Undying::ServerLib
+            undying_warnings
+    )
 
-undying_stage_runtime_files(undying_server)
+    undying_stage_runtime_files(undying_server)
 
-install(TARGETS undying_server
-    RUNTIME DESTINATION .
-    COMPONENT runtime
-)
+    install(TARGETS undying_server
+        RUNTIME DESTINATION .
+        COMPONENT runtime
+    )
+endif()

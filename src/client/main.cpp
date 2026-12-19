@@ -10,6 +10,7 @@
 #include <imgui_impl_sdlrenderer3.h>
 #include <yaml-cpp/yaml.h>
 
+#include "GameServer.hpp"
 #include "audio/AudioManager.hpp"
 #include "content/ContentRegistry.hpp"
 #include "net/MultiplayerScene.hpp"
@@ -44,6 +45,10 @@ struct ClientApp {
     undying::ContentRegistry registry;
     undying::client::AudioManager audio;
     undying::client::NetworkClient net;
+    std::filesystem::path pref_path;
+    std::string imgui_ini_path;
+    std::unique_ptr<undying::server::GameServer> local_server;
+    bool auto_open_create_match = false;
     std::unique_ptr<undying::client::TextureCache> textures;
     std::unique_ptr<undying::client::AnimationCache> anim_cache;
     std::unique_ptr<undying::client::Renderer25D> renderer_25d;
@@ -62,6 +67,62 @@ std::filesystem::path resolve_base_path() {
         return std::filesystem::path(base);
     }
     return std::filesystem::current_path();
+}
+
+std::filesystem::path resolve_pref_path(const std::filesystem::path& base_path) {
+    if (char* pref = SDL_GetPrefPath("Undying", "Undying")) {
+        std::filesystem::path result(pref);
+        SDL_free(pref);
+        return result;
+    }
+    return base_path / "data";
+}
+
+void stop_local_server(ClientApp& app) {
+    if (app.local_server) {
+        app.local_server->stop();
+        app.local_server.reset();
+    }
+    app.menu_state.hosting_local_server = false;
+    app.menu_state.local_server_port = 0;
+    app.auto_open_create_match = false;
+}
+
+void start_local_server_and_connect(ClientApp& app) {
+    stop_local_server(app);
+    app.menu_state.local_host_error.clear();
+    app.net.clear_error();
+
+    auto srv = std::make_unique<undying::server::GameServer>(app.registry, app.pref_path);
+    const int base_port = std::clamp(app.menu_state.server_port, 1, 65535);
+    bool started = false;
+    for (int offset = 0; offset <= 16; ++offset) {
+        const int candidate = base_port + offset;
+        if (candidate > 65535) {
+            break;
+        }
+        if (srv->start(static_cast<std::uint16_t>(candidate), false)) {
+            started = true;
+            break;
+        }
+    }
+
+    if (!started) {
+        app.menu_state.local_host_error =
+            "Failed to start local server (ports " + std::to_string(base_port) + "-" +
+            std::to_string(std::min(65535, base_port + 16)) + " unavailable).";
+        return;
+    }
+
+    const std::uint16_t port = srv->bound_port();
+    app.local_server = std::move(srv);
+    app.menu_state.hosting_local_server = true;
+    app.menu_state.local_server_port = port;
+    app.auto_open_create_match = true;
+
+    if (!app.net.connect("127.0.0.1", port, app.registry.manifest_hash(), app.menu_state.player_name_buf.data())) {
+        stop_local_server(app);
+    }
 }
 
 void copy_str_to_buf(char* dst, std::size_t dst_size, const std::string& src) {
@@ -105,6 +166,7 @@ SDL_AppResult SDL_AppInit(void** appstate, int /*argc*/, char* /*argv*/[]) {
     app->enet_ready = true;
 
     const std::filesystem::path base_path = resolve_base_path();
+    app->pref_path = resolve_pref_path(base_path);
     int win_w = 1920;
     int win_h = 1080;
     bool fullscreen = false;
@@ -144,6 +206,8 @@ SDL_AppResult SDL_AppInit(void** appstate, int /*argc*/, char* /*argv*/[]) {
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    app->imgui_ini_path = (app->pref_path / "imgui.ini").string();
+    ImGui::GetIO().IniFilename = app->imgui_ini_path.c_str();
     ImGui::StyleColorsDark();
     ImGui_ImplSDL3_InitForSDLRenderer(app->window, app->renderer);
     ImGui_ImplSDLRenderer3_Init(app->renderer);
@@ -216,11 +280,27 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     const float dt = static_cast<float>(now_ns - app->last_ticks_ns) * 1e-9f;
     app->last_ticks_ns = now_ns;
 
-    // Pump network & synchronize app screen with server connection / lobby state
+    // Pump local embedded server (if hosting), then client network & sync app screen
+    if (app->local_server) {
+        app->local_server->step(dt);
+    }
     app->net.poll();
 
+    if (app->local_server && app->net.state() == undying::client::ConnectionState::Disconnected) {
+        stop_local_server(*app);
+    }
+
     if (app->screen == AppScreen::MainMenu && app->net.is_connected()) {
-        app->screen = AppScreen::MatchBrowser;
+        if (app->auto_open_create_match) {
+            app->auto_open_create_match = false;
+            app->screen = AppScreen::CreateMatch;
+            if (app->renderer_25d && app->anim_cache) {
+                app->menu_backdrop.apply(app->registry, *app->renderer_25d, *app->anim_cache,
+                                         app->menu_state.create_map_idx, app->menu_state.create_difficulty_idx);
+            }
+        } else {
+            app->screen = AppScreen::MatchBrowser;
+        }
     } else if ((app->screen == AppScreen::MatchBrowser || app->screen == AppScreen::CreateMatch ||
                 app->screen == AppScreen::LobbyRoom || app->screen == AppScreen::InMatch) &&
                app->net.state() == undying::client::ConnectionState::Disconnected) {
@@ -269,7 +349,9 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
         switch (app->screen) {
             case AppScreen::MainMenu:
                 undying::client::ui::draw_main_menu_ui(menu_ctx);
-                if (menu_ctx.enter_sandbox_requested) {
+                if (menu_ctx.host_local_requested) {
+                    start_local_server_and_connect(*app);
+                } else if (menu_ctx.enter_sandbox_requested) {
                     app->sandbox->initialize();
                     app->screen = AppScreen::OfflineSandbox;
                 }
@@ -332,6 +414,7 @@ void SDL_AppQuit(void* appstate, SDL_AppResult /*result*/) {
     }
 
     app->net.disconnect();
+    stop_local_server(*app);
     app->multiplayer.reset();
     app->sandbox.reset();
     app->menu_backdrop.clear();

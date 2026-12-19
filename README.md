@@ -26,11 +26,13 @@ ctest --test-dir build --output-on-failure
 ## Running
 
 ```bash
-# Headless authoritative server (default UDP port 7777, configured in config/server.yaml)
-./build/src/server/undying_server
-
 # SDL3 game client (1920x1080 default, configured in config/client.yaml)
+# Click "Play Solo / Host Local Game" to auto-start an embedded local server
+# for Clear the Zone, Survival, and Campaign (LAN friends can join your IP).
 ./build/src/client/undying_client
+
+# Optional standalone headless server (default UDP port 7777, config/server.yaml)
+./build/src/server/undying_server
 ```
 
 ## Controls
@@ -85,3 +87,17 @@ git push origin v0.1.0
 ```
 
 You can also trigger the workflow manually from the GitHub Actions tab (**Run workflow**) to produce dry-run build artifacts without creating a release.
+
+### Publishing to itch.io (Automated via `butler`)
+
+Each release archive includes a generated `.itch.toml` manifest (configured from [`packaging/itch.toml.in`](packaging/itch.toml.in)) that launches `undying_client` on **Play** and exposes `undying_server` as a secondary action in the itch.io app.
+
+To enable automatic uploads to itch.io on every `v*` tag (and optional manual runs with **publish_itch** checked):
+
+1. Create your project page on itch.io and note its target `<username>/<project>`.
+2. Generate a `butler` API key in your itch.io **Account Settings → API keys**.
+3. In your GitHub repository **Settings → Secrets and variables → Actions**:
+   - Add **Secret** `BUTLER_API_KEY` with your itch.io API key.
+   - Add **Variable** `ITCH_TARGET` with `<username>/<project>`.
+
+The `publish-itch` job extracts each platform archive and pushes the inner folder (so `.itch.toml` sits at the package root) to channels `:linux`, `:windows`, and `:osx`. Until both `BUTLER_API_KEY` and `ITCH_TARGET` are set, the job skips cleanly without failing GitHub Releases.

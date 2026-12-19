@@ -7,21 +7,26 @@
 
 namespace undying::server {
 
-GameServer::GameServer(const ContentRegistry& registry)
+GameServer::GameServer(const ContentRegistry& registry, std::filesystem::path persistence_dir_override)
     : registry_(registry),
-      leaderboards_(std::filesystem::path(registry.server_config().persistence_dir) / "survival_leaderboard.yaml") {}
+      leaderboards_((persistence_dir_override.empty()
+                         ? std::filesystem::path(registry.server_config().persistence_dir)
+                         : std::move(persistence_dir_override)) /
+                    "survival_leaderboard.yaml") {}
 
 GameServer::~GameServer() {
     stop();
 }
 
-bool GameServer::start(std::uint16_t port_override) {
+bool GameServer::start(std::uint16_t port_override, bool initialize_enet) {
     stop();
-    if (enet_initialize() != 0) {
-        std::cerr << "[GameServer] enet_initialize failed.\n";
-        return false;
+    if (initialize_enet) {
+        if (enet_initialize() != 0) {
+            std::cerr << "[GameServer] enet_initialize failed.\n";
+            return false;
+        }
+        enet_initialized_ = true;
     }
-    enet_initialized_ = true;
 
     const auto& cfg = registry_.server_config();
     ENetAddress address{};
