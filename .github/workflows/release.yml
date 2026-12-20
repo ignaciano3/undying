@@ -154,6 +154,9 @@ jobs:
           rm -rf itch-stage butler-bin
           if [[ "${RUNNER_OS}" == "Windows" ]]; then
             cmake --install build --config Release --component runtime --prefix itch-stage
+          elif [[ "${RUNNER_OS}" == "macOS" ]]; then
+            cmake --install build --config Release --component runtime --strip --prefix itch-stage
+            chmod +x itch-stage/Undying.app/Contents/MacOS/Undying itch-stage/undying_server
           else
             cmake --install build --config Release --component runtime --strip --prefix itch-stage
             chmod +x itch-stage/undying_client itch-stage/undying_server

@@ -19,9 +19,16 @@ option(UNDYING_BUILD_TESTS "Build automated Catch2 test suite" ON)
 # Project-only warning flags (kept off third-party vendored libraries)
 add_library(undying_warnings INTERFACE)
 if(MSVC)
-    target_compile_options(undying_warnings INTERFACE /W4 /permissive-)
+    target_compile_options(undying_warnings INTERFACE
+        $<$<COMPILE_LANGUAGE:C,CXX>:/W4>
+        $<$<COMPILE_LANGUAGE:C,CXX>:/permissive->
+    )
 else()
-    target_compile_options(undying_warnings INTERFACE -Wall -Wextra -Wpedantic)
+    target_compile_options(undying_warnings INTERFACE
+        $<$<COMPILE_LANGUAGE:C,CXX>:-Wall>
+        $<$<COMPILE_LANGUAGE:C,CXX>:-Wextra>
+        $<$<COMPILE_LANGUAGE:C,CXX>:-Wpedantic>
+    )
 endif()
 if(WIN32)
     target_compile_definitions(undying_warnings INTERFACE NOMINMAX WIN32_LEAN_AND_MEAN)
@@ -35,16 +42,22 @@ add_subdirectory(vendor)
 # edits never leave stale staged files behind.
 function(undying_stage_runtime_files target_name)
     cmake_parse_arguments(ARG "WITH_MEDIA" "" "" ${ARGN})
+    get_target_property(_is_bundle ${target_name} MACOSX_BUNDLE)
+    if(_is_bundle)
+        set(_stage_dest "$<TARGET_BUNDLE_CONTENT_DIR:${target_name}>/Resources")
+    else()
+        set(_stage_dest "$<TARGET_FILE_DIR:${target_name}>")
+    endif()
     set(_stage_commands
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_SOURCE_DIR}/config"
-            "$<TARGET_FILE_DIR:${target_name}>/config"
+            "${_stage_dest}/config"
     )
     if(ARG_WITH_MEDIA)
         list(APPEND _stage_commands
             COMMAND ${CMAKE_COMMAND} -E copy_directory
                 "${CMAKE_SOURCE_DIR}/media"
-                "$<TARGET_FILE_DIR:${target_name}>/media"
+                "${_stage_dest}/media"
         )
     endif()
     add_custom_target(${target_name}_stage_runtime ALL
@@ -71,14 +84,43 @@ if(UNDYING_BUILD_TESTS)
 endif()
 
 if(PROJECT_IS_TOP_LEVEL)
-    install(DIRECTORY "${CMAKE_SOURCE_DIR}/config"
-        DESTINATION .
-        COMPONENT runtime
-    )
-    install(DIRECTORY "${CMAKE_SOURCE_DIR}/media"
-        DESTINATION .
-        COMPONENT runtime
-    )
+    if(APPLE)
+        install(DIRECTORY "${CMAKE_SOURCE_DIR}/config"
+            DESTINATION .
+            COMPONENT runtime
+        )
+        if(UNDYING_BUILD_CLIENT)
+            install(DIRECTORY "${CMAKE_SOURCE_DIR}/config"
+                DESTINATION Undying.app/Contents/Resources
+                COMPONENT runtime
+            )
+            install(DIRECTORY "${CMAKE_SOURCE_DIR}/media"
+                DESTINATION Undying.app/Contents/Resources
+                COMPONENT runtime
+            )
+        endif()
+        set(UNDYING_CLIENT_ITCH_PATH "Undying.app")
+    else()
+        install(DIRECTORY "${CMAKE_SOURCE_DIR}/config"
+            DESTINATION .
+            COMPONENT runtime
+        )
+        install(DIRECTORY "${CMAKE_SOURCE_DIR}/media"
+            DESTINATION .
+            COMPONENT runtime
+        )
+        set(UNDYING_CLIENT_ITCH_PATH "undying_client${CMAKE_EXECUTABLE_SUFFIX}")
+    endif()
+    if(UNIX AND NOT APPLE)
+        install(FILES "${CMAKE_SOURCE_DIR}/packaging/linux/com.undying.client.desktop"
+            DESTINATION .
+            COMPONENT runtime
+        )
+        install(PROGRAMS "${CMAKE_SOURCE_DIR}/packaging/linux/install-desktop-entry.sh"
+            DESTINATION .
+            COMPONENT runtime
+        )
+    endif()
     install(FILES "${CMAKE_SOURCE_DIR}/README.md"
         DESTINATION .
         COMPONENT runtime

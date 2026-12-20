@@ -1,6 +1,6 @@
 [[actions]]
 name = "play"
-path = "undying_client@CMAKE_EXECUTABLE_SUFFIX@"
+path = "@UNDYING_CLIENT_ITCH_PATH@"
 
 [[actions]]
 name = "Launch Dedicated Server"

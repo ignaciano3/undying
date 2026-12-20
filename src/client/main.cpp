@@ -145,6 +145,8 @@ SDL_AppResult SDL_AppInit(void** appstate, int /*argc*/, char* /*argv*/[]) {
     auto* app = new ClientApp();
     *appstate = app; // SDL_AppQuit always runs on exit/failure and tears down initialized subsystems
 
+    SDL_SetAppMetadata("Undying", UNDYING_VERSION_STRING, "com.undying.client");
+
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO)) {
         SDL_Log("SDL_Init failed: %s", SDL_GetError());
         return SDL_APP_FAILURE;
@@ -206,6 +208,22 @@ SDL_AppResult SDL_AppInit(void** appstate, int /*argc*/, char* /*argv*/[]) {
         return SDL_APP_FAILURE;
     }
     SDL_SetRenderVSync(app->renderer, vsync ? 1 : 0);
+
+#if !defined(__APPLE__)
+    {
+        const std::filesystem::path icon_path = base_path / "media" / "ui" / "app_icon.png";
+        if (std::filesystem::exists(icon_path)) {
+            if (SDL_Surface* icon_surface = SDL_LoadPNG(icon_path.string().c_str())) {
+                if (!SDL_SetWindowIcon(app->window, icon_surface)) {
+                    SDL_Log("SDL_SetWindowIcon skipped: %s", SDL_GetError());
+                }
+                SDL_DestroySurface(icon_surface);
+            } else {
+                SDL_Log("Failed to load window icon '%s': %s", icon_path.string().c_str(), SDL_GetError());
+            }
+        }
+    }
+#endif
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();

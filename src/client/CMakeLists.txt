@@ -35,13 +35,40 @@ target_link_libraries(undying_client
         undying_warnings
 )
 
-undying_stage_runtime_files(undying_client WITH_MEDIA)
+target_compile_definitions(undying_client PRIVATE
+    UNDYING_VERSION_STRING="${PROJECT_VERSION}"
+)
+
+if(APPLE)
+    set(UNDYING_MACOS_ICON "${CMAKE_SOURCE_DIR}/packaging/macos/undying.icns")
+    target_sources(undying_client PRIVATE "${UNDYING_MACOS_ICON}")
+    set_source_files_properties("${UNDYING_MACOS_ICON}" PROPERTIES
+        MACOSX_PACKAGE_LOCATION "Resources"
+    )
+    set_target_properties(undying_client PROPERTIES
+        MACOSX_BUNDLE TRUE
+        OUTPUT_NAME "Undying"
+        MACOSX_BUNDLE_BUNDLE_NAME "Undying"
+        MACOSX_BUNDLE_GUI_IDENTIFIER "com.undying.client"
+        MACOSX_BUNDLE_ICON_FILE "undying.icns"
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_INFO_PLIST "${CMAKE_SOURCE_DIR}/packaging/macos/Info.plist.in"
+    )
+endif()
 
 if(WIN32)
+    target_sources(undying_client PRIVATE
+        "${CMAKE_SOURCE_DIR}/packaging/windows/undying.rc"
+    )
     set_target_properties(undying_client PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
 
+undying_stage_runtime_files(undying_client WITH_MEDIA)
+
 install(TARGETS undying_client
+    BUNDLE DESTINATION .
+    COMPONENT runtime
     RUNTIME DESTINATION .
     COMPONENT runtime
 )

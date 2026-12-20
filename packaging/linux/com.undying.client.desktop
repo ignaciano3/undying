@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Undying
+Comment=2.5D Cooperative Zombie Survival Shooter
+Exec=undying_client
+Icon=com.undying.client
+Categories=Game;ActionGame;
+Terminal=false
+StartupWMClass=com.undying.client
