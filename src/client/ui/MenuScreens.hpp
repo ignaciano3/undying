@@ -36,6 +36,7 @@ struct MenuState {
     bool lobby_ready = false;
     bool show_leaderboards = false;
     bool hosting_local_server = false;
+    std::string local_server_ip;
     std::uint16_t local_server_port = 0;
     std::string local_host_error;
 };

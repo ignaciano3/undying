@@ -13,6 +13,7 @@ add_executable(undying_tests
     ../src/client/net/DefeatCinematic.cpp
     ../src/client/net/ExtractionCinematic.cpp
     ../src/client/net/ZoneClearCinematic.cpp
+    ../src/client/net/LocalIp.cpp
     ../src/client/render/Camera25D.cpp
 )
 

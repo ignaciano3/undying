@@ -4,6 +4,7 @@ add_executable(undying_client
     net/DefeatCinematic.cpp
     net/ExtractionCinematic.cpp
     net/ZoneClearCinematic.cpp
+    net/LocalIp.cpp
     net/NetworkClient.cpp
     net/MultiplayerScene.cpp
     render/TextureCache.cpp

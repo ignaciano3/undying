@@ -5,6 +5,7 @@
 #include "LeaderboardStore.hpp"
 #include "MatchRoom.hpp"
 #include "content/ContentRegistry.hpp"
+#include "net/LocalIp.hpp"
 #include "net/Protocol.hpp"
 #include "world/CampaignGenerator.hpp"
 
@@ -295,4 +296,42 @@ TEST_CASE("Embedded GameServer binds without reinitializing ENet and handles loo
     enet_deinitialize();
 
     std::filesystem::remove_all(tmp_dir);
+}
+
+TEST_CASE("LocalIp classifies LAN IPv4 ranges and returns safe result", "[client][net]") {
+    using undying::client::detect_local_lan_ipv4;
+    using undying::client::is_private_lan_ipv4;
+    using undying::client::is_usable_lan_ipv4;
+
+    auto ipv4 = [](std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t d) {
+        return (a << 24) | (b << 16) | (c << 8) | d;
+    };
+
+    REQUIRE(is_usable_lan_ipv4(ipv4(192, 168, 1, 42)));
+    REQUIRE(is_private_lan_ipv4(ipv4(192, 168, 1, 42)));
+    REQUIRE(is_usable_lan_ipv4(ipv4(10, 0, 0, 5)));
+    REQUIRE(is_private_lan_ipv4(ipv4(10, 0, 0, 5)));
+    REQUIRE(is_usable_lan_ipv4(ipv4(172, 16, 0, 1)));
+    REQUIRE(is_private_lan_ipv4(ipv4(172, 16, 0, 1)));
+    REQUIRE(is_usable_lan_ipv4(ipv4(172, 31, 255, 1)));
+    REQUIRE(is_private_lan_ipv4(ipv4(172, 31, 255, 1)));
+
+    REQUIRE(is_usable_lan_ipv4(ipv4(172, 15, 0, 1)));
+    REQUIRE_FALSE(is_private_lan_ipv4(ipv4(172, 15, 0, 1)));
+    REQUIRE(is_usable_lan_ipv4(ipv4(172, 32, 0, 1)));
+    REQUIRE_FALSE(is_private_lan_ipv4(ipv4(172, 32, 0, 1)));
+    REQUIRE(is_usable_lan_ipv4(ipv4(8, 8, 8, 8)));
+    REQUIRE_FALSE(is_private_lan_ipv4(ipv4(8, 8, 8, 8)));
+
+    REQUIRE_FALSE(is_usable_lan_ipv4(ipv4(0, 0, 0, 0)));
+    REQUIRE_FALSE(is_usable_lan_ipv4(ipv4(127, 0, 0, 1)));
+    REQUIRE_FALSE(is_usable_lan_ipv4(ipv4(169, 254, 1, 10)));
+    REQUIRE_FALSE(is_usable_lan_ipv4(ipv4(224, 0, 0, 1)));
+
+    const std::string detected = detect_local_lan_ipv4();
+    if (!detected.empty()) {
+        REQUIRE(detected.rfind("127.", 0) != 0);
+        REQUIRE(detected.rfind("169.254.", 0) != 0);
+        REQUIRE(detected.find('.') != std::string::npos);
+    }
 }

@@ -22,7 +22,7 @@ void draw_main_menu_ui(MenuContext& ctx) {
     ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(480.0f, 0.0f), ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.90f);
-    ImGui::Begin("UNDYING — Main Menu", nullptr,
+    ImGui::Begin("UNDYING - Main Menu", nullptr,
                  ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
 
     ImGui::TextDisabled("2.5D Cooperative Survival Shooter | Manifest 0x%016llx",
@@ -87,7 +87,7 @@ void draw_match_browser_ui(MenuContext& ctx) {
     ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(720.0f, 520.0f), ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.92f);
-    ImGui::Begin("UNDYING — Multiplayer Server Browser", nullptr,
+    ImGui::Begin("UNDYING - Multiplayer Server Browser", nullptr,
                  ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
 
     ImGui::Text("Connected as %s (Player #%u)  |  Ping: %u ms", ctx.state.player_name_buf.data(),
@@ -102,10 +102,21 @@ void draw_match_browser_ui(MenuContext& ctx) {
     }
 
     if (ctx.state.hosting_local_server) {
-        ImGui::TextColored(ImVec4(0.45f, 0.92f, 0.55f, 1.0f),
-                           "Hosting local server on UDP port %u (LAN teammates can join via your IP:%u)",
-                           static_cast<unsigned>(ctx.state.local_server_port),
-                           static_cast<unsigned>(ctx.state.local_server_port));
+        if (!ctx.state.local_server_ip.empty()) {
+            ImGui::TextColored(ImVec4(0.45f, 0.92f, 0.55f, 1.0f),
+                               "Hosting local server at %s:%u (same Wi-Fi / LAN)",
+                               ctx.state.local_server_ip.c_str(),
+                               static_cast<unsigned>(ctx.state.local_server_port));
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Copy IP")) {
+                ImGui::SetClipboardText(ctx.state.local_server_ip.c_str());
+            }
+        } else {
+            ImGui::TextColored(ImVec4(0.45f, 0.92f, 0.55f, 1.0f),
+                               "Hosting local server on UDP port %u (LAN teammates can join via your IP:%u)",
+                               static_cast<unsigned>(ctx.state.local_server_port),
+                               static_cast<unsigned>(ctx.state.local_server_port));
+        }
     }
 
     if (!ctx.net.last_error().empty()) {
@@ -194,7 +205,7 @@ void draw_match_browser_ui(MenuContext& ctx) {
                 if (ImGui::BeginTabBar("LeaderboardModeTabs")) {
                     if (ImGui::BeginTabItem("Survival")) {
                         draw_mode_panel("Surv",
-                                        "Endless horde mode — longest survival time ranks #1.",
+                                        "Endless horde mode - longest survival time ranks #1.",
                                         "Longest Survival",
                                         "No Survival runs recorded yet.",
                                         lb->survival);
@@ -202,7 +213,7 @@ void draw_match_browser_ui(MenuContext& ctx) {
                     }
                     if (ImGui::BeginTabItem("Clear the Zone (Wins)")) {
                         draw_mode_panel("CTZ",
-                                        "Victorious clears only — fastest completion time ranks #1.",
+                                        "Victorious clears only - fastest completion time ranks #1.",
                                         "Fastest Clear",
                                         "No victorious Clear the Zone runs yet. Clear all waves to qualify!",
                                         lb->clear_the_zone);
@@ -210,7 +221,7 @@ void draw_match_browser_ui(MenuContext& ctx) {
                     }
                     if (ImGui::BeginTabItem("Campaign (Wins)")) {
                         draw_mode_panel("Camp",
-                                        "Successful extractions only — fastest extraction time ranks #1.",
+                                        "Successful extractions only - fastest extraction time ranks #1.",
                                         "Fastest Extraction",
                                         "No victorious Campaign runs yet. Survive extraction to qualify!",
                                         lb->campaign);
@@ -231,7 +242,7 @@ void draw_create_match_ui(MenuContext& ctx) {
     ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(520.0f, 0.0f), ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.92f);
-    ImGui::Begin("UNDYING — Create Match", nullptr,
+    ImGui::Begin("UNDYING - Create Match", nullptr,
                  ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
 
     if (!ctx.net.last_error().empty()) {
@@ -313,14 +324,26 @@ void draw_lobby_room_ui(MenuContext& ctx) {
     ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(640.0f, 0.0f), ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.92f);
-    ImGui::Begin("UNDYING — Match Lobby", nullptr,
+    ImGui::Begin("UNDYING - Match Lobby", nullptr,
                  ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse);
 
     ImGui::TextColored(ImVec4(0.45f, 0.92f, 0.55f, 1.0f), "Match ID: #%u   (Share this ID with teammates!)",
                        lobby.match_id);
     if (ctx.state.hosting_local_server) {
-        ImGui::TextDisabled("Hosting locally on UDP port %u — add AI Soldiers below or let LAN friends join your IP.",
-                            static_cast<unsigned>(ctx.state.local_server_port));
+        if (!ctx.state.local_server_ip.empty()) {
+            ImGui::TextColored(ImVec4(0.45f, 0.92f, 0.55f, 1.0f),
+                               "LAN Join Address: %s:%u",
+                               ctx.state.local_server_ip.c_str(),
+                               static_cast<unsigned>(ctx.state.local_server_port));
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Copy IP")) {
+                ImGui::SetClipboardText(ctx.state.local_server_ip.c_str());
+            }
+            ImGui::TextDisabled("Add AI Soldiers below or share this IP + port with friends on the same Wi-Fi.");
+        } else {
+            ImGui::TextDisabled("Hosting locally on UDP port %u - add AI Soldiers below or let LAN friends join your IP.",
+                                static_cast<unsigned>(ctx.state.local_server_port));
+        }
     }
     ImGui::Text("Mode: %s  |  Map: %s  |  Difficulty: %s  |  Seed: %u",
                 std::string(net::game_mode_name(lobby.mode)).c_str(), lobby.map_id.c_str(),

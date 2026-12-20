@@ -13,6 +13,7 @@
 #include "GameServer.hpp"
 #include "audio/AudioManager.hpp"
 #include "content/ContentRegistry.hpp"
+#include "net/LocalIp.hpp"
 #include "net/MultiplayerScene.hpp"
 #include "net/NetworkClient.hpp"
 #include "render/Renderer25D.hpp"
@@ -84,6 +85,7 @@ void stop_local_server(ClientApp& app) {
         app.local_server.reset();
     }
     app.menu_state.hosting_local_server = false;
+    app.menu_state.local_server_ip.clear();
     app.menu_state.local_server_port = 0;
     app.auto_open_create_match = false;
 }
@@ -117,6 +119,7 @@ void start_local_server_and_connect(ClientApp& app) {
     const std::uint16_t port = srv->bound_port();
     app.local_server = std::move(srv);
     app.menu_state.hosting_local_server = true;
+    app.menu_state.local_server_ip = undying::client::detect_local_lan_ipv4();
     app.menu_state.local_server_port = port;
     app.auto_open_create_match = true;
 
